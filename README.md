@@ -2,7 +2,7 @@
 
 > 教師社群會議報告自動產出助手。上傳會議照片、填寫會議資訊，AI 自動生成每張照片的觀察描述與整場會議的深度總結，一鍵匯出高質感 Word 與 PDF 報告。
 
-![Version](https://img.shields.io/badge/version-0.7.1-blue)
+![Version](https://img.shields.io/badge/version-0.8.0-blue)
 ![Next.js](https://img.shields.io/badge/Next.js-15.2.3-black)
 ![Firebase](https://img.shields.io/badge/Firebase-Functions%20v2-orange)
 ![Gemini](https://img.shields.io/badge/Gemini-2.5%20Flash%20Lite-green)
@@ -22,6 +22,7 @@
 | 🖨️ **PDF 匯出** | 透過瀏覽器原生 `window.print()` + `@media print` CSS 產出 A4 版面 PDF，中文字型完美 + 標準分頁規則 |
 | 🎯 **即時視覺回饋** | 成功產出時在照片位置播放彩花動畫、進度條、自動捲動定位目前處理的項目 |
 | 🎨 **編輯部期刊風 UI** | v0.5.0 改版 — 報紙頭版 masthead + 酒紅×牛皮配色，AI 摘要以雙欄期刊版型呈現（首字下沉、■ 項目符號、底部簽名） |
+| 🪄 **Gemini 技能版** | 每日次數用完時提醒改用 [領域共備GO Gemini 技能](https://cagoooo.github.io/domain-meeting-go-skill/)：用自己的 Gemini 額度產生，免費匯出和本站一模一樣的 Word／PDF |
 
 ---
 

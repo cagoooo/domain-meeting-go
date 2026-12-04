@@ -27,6 +27,7 @@ import {
   LogIn,
   LogOut,
   ShieldCheck,
+  Wand2,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NextImage from 'next/image';
@@ -56,6 +57,8 @@ import {
 import { saveAs } from 'file-saver';
 
 const MAX_PHOTOS = 4;
+// 額度用完時的替代方案：用自己 Gemini 額度的技能版（cagoooo/domain-meeting-go-skill）
+const SKILL_SITE_URL = 'https://cagoooo.github.io/domain-meeting-go-skill/';
 const DAILY_SUMMARY_LIMIT = 3; // 與後端 functions/src/auth-quota.ts DAILY_LIMITS.summary 一致
 const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -290,6 +293,9 @@ export default function Home() {
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [summaryRemaining, setSummaryRemaining] = useState<number | null>(null);
   const [photoRemaining, setPhotoRemaining] = useState<number | null>(null);
+  // 今日次數（摘要或照片）用完 → 顯示「改用 Gemini 技能」提醒卡
+  const [dailyQuotaOut, setDailyQuotaOut] = useState(false);
+  const skillCardRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     return onAuthStateChanged(auth, (u) => {
@@ -498,6 +504,15 @@ export default function Home() {
     return code === 'functions/unauthenticated' || code === 'functions/invalid-argument' || code === 'functions/resource-exhausted';
   };
 
+  /** 每日次數用完（後端訊息含「今天」）→ 顯示技能提醒卡並捲過去 */
+  const noteDailyQuotaOut = (error: unknown) => {
+    const code = (error as { code?: string })?.code;
+    if (code !== 'functions/resource-exhausted' || !((error as Error)?.message || '').includes('今天')) return false;
+    setDailyQuotaOut(true);
+    setTimeout(() => skillCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
+    return true;
+  };
+
   const describeCallError = (error: unknown): string => {
     const code = (error as { code?: string })?.code;
     const message = (error as Error)?.message || '';
@@ -647,6 +662,7 @@ export default function Home() {
         }
       } catch (error) {
         const message = describeCallError(error);
+        noteDailyQuotaOut(error);
         setPhotos(prev => prev.map(p => p.id === photo.id ? { ...p, description: message, isGenerating: false } : p));
         if (isNonRetryableError(error)) {
           toast({ title: '處理異常', description: `照片 ${index}：${message}`, variant: 'destructive' });
@@ -715,6 +731,7 @@ export default function Home() {
       }
     } catch (error) {
       const message = describeCallError(error);
+      noteDailyQuotaOut(error);
       setPhotos(prev => prev.map(p => p.id === photoId ? { ...p, description: message, isGenerating: false } : p));
       toast({ title: '系統錯誤', description: message === '產出失敗' ? '呼叫分析函式時發生錯誤。' : message, variant: 'destructive' });
     }
@@ -775,8 +792,9 @@ export default function Home() {
       const errRemaining = (error as { details?: { remaining?: number } })?.details?.remaining;
       if (typeof errRemaining === 'number') setSummaryRemaining(errRemaining);
       else if (errCode === 'functions/resource-exhausted' && ((error as Error)?.message || '').includes('今天')) setSummaryRemaining(0);
+      const quotaOut = noteDailyQuotaOut(error);
       const reason = describeCallError(error);
-      toast({ title: '產生摘要失敗', description: reason === '產出失敗' ? '請稍後再試。' : reason, variant: 'destructive' });
+      toast({ title: '產生摘要失敗', description: (reason === '產出失敗' ? '請稍後再試。' : reason) + (quotaOut ? ' 可改用下方的「Gemini 技能版」，用自己的 Gemini 額度繼續產生。' : ''), variant: 'destructive' });
     }
   }, [form, photos, reportClientEvent, requireLogin, summaryGenerationProgress, toast, validateAndFocusFirstMissing]);
 
@@ -1033,6 +1051,7 @@ export default function Home() {
                         ? `每個帳號每天可產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
                         : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`}
                       {photoRemaining !== null && photoRemaining <= 8 && `・照片描述今日還可 ${photoRemaining} 張`}
+                      {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer">次數不夠用？改用 Gemini 技能</a>
                     </div>
                   </>
                 ) : (
@@ -1055,6 +1074,32 @@ export default function Home() {
                 )}
               </div>
             </section>
+
+            {/* 今日次數用完：改用 Gemini 技能（用自己的 Gemini 額度，匯出格式和本站一模一樣） */}
+            {user && (dailyQuotaOut || summaryRemaining === 0) && (
+              <section ref={skillCardRef} className="dmg-skill-card" aria-live="polite">
+                <div className="dmg-skill-card__icon"><Wand2 size={22} /></div>
+                <div className="dmg-skill-card__body">
+                  <div className="dmg-skill-card__title">今天的次數用完了？改用「領域共備GO Gemini 技能」</div>
+                  <div className="dmg-skill-card__sub">
+                    把本站的產出流程裝進你自己的 Gemini（用你帳號的免費額度，不受每天 {DAILY_SUMMARY_LIMIT} 份限制）。照片描述＋會議總結一次完成，再用免費排版工具匯出和本站<strong>一模一樣</strong>的 Word／PDF。
+                  </div>
+                  <ol className="dmg-skill-card__steps">
+                    <li>下載技能檔（.zip，不用解壓縮）</li>
+                    <li>電腦開 Gemini → 自訂（Customize）→ 技能（Skills）→ 上傳</li>
+                    <li>上傳會議照片，說「幫我寫備課會議紀錄」</li>
+                  </ol>
+                </div>
+                <div className="dmg-skill-card__action">
+                  <a className="dmg-btn dmg-btn--ink" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer">
+                    <Wand2 size={16} /> <span>前往下載技能</span>
+                  </a>
+                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">
+                    <Sparkles size={16} /> <span>打開 Gemini</span>
+                  </a>
+                </div>
+              </section>
+            )}
 
             <form className="contents" onSubmit={(e) => e.preventDefault()}>
               {/* Step 1 — 會議資訊 */}
