@@ -1,5 +1,5 @@
 {
-  "version": "0.8.0",
-  "releasedAt": "2026-12-04T04:49:10.286Z",
-  "notes": "額度用完時提醒改用 Gemini 技能版"
+  "version": "0.8.1",
+  "releasedAt": "2026-12-04T05:06:41.738Z",
+  "notes": "「打開 Gemini」改為直接開啟 Gemini 技能頁"
 }
