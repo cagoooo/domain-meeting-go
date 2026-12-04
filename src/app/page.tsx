@@ -1086,7 +1086,7 @@ export default function Home() {
                   </div>
                   <ol className="dmg-skill-card__steps">
                     <li>下載技能檔（.zip，不用解壓縮）</li>
-                    <li>電腦開 Gemini → 自訂（Customize）→ 技能（Skills）→ 上傳</li>
+                    <li>按「打開 Gemini 技能頁」→ 建立（Create）→ 上傳（Upload）選 zip</li>
                     <li>上傳會議照片，說「幫我寫備課會議紀錄」</li>
                   </ol>
                 </div>
@@ -1094,8 +1094,8 @@ export default function Home() {
                   <a className="dmg-btn dmg-btn--ink" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer">
                     <Wand2 size={16} /> <span>前往下載技能</span>
                   </a>
-                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/" target="_blank" rel="noopener noreferrer">
-                    <Sparkles size={16} /> <span>打開 Gemini</span>
+                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/customize/skills" target="_blank" rel="noopener noreferrer">
+                    <Sparkles size={16} /> <span>打開 Gemini 技能頁</span>
                   </a>
                 </div>
               </section>
