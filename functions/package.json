@@ -23,5 +23,9 @@
     "@types/node": "^22.0.0",
     "typescript": "^5.0.0"
   },
-  "private": true
+  "private": true,
+  "overrides": {
+    "glob": "^14.0.6",
+    "minimatch": "^11.0.8"
+  }
 }
