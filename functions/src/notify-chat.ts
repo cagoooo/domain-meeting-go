@@ -11,11 +11,11 @@ const CHAT_ICONS: Record<CardStatus, string> = {
 export async function notifyAdminChatCard(
   card: CardSpec,
   webhookUrl: string | undefined
-): Promise<void> {
+): Promise<{ ok: boolean; message?: string }> {
   const cleanWebhookUrl = webhookUrl?.replace(/^\uFEFF/, '').trim();
   if (!cleanWebhookUrl) {
-    logger.warn('[notify-chat] GOOGLE_CHAT_WEBHOOK is not configured; skipping Google Chat notification.');
-    return;
+    logger.warn('[notify-chat] SMALL_TOOLS_CHAT_WEBHOOK_URL is not configured; skipping Google Chat notification.');
+    return { ok: false };
   }
 
   const payload = buildChatCard(card);
@@ -36,15 +36,27 @@ export async function notifyAdminChatCard(
           status: fallbackRes.status,
           body: fallbackBody.substring(0, 300),
         });
-        return;
+        return { ok: false };
       }
+      const fallbackData = (await fallbackRes.json().catch(() => null)) as { name?: string } | null;
+      const fallbackMessage = typeof fallbackData?.name === 'string' ? fallbackData.name : undefined;
+      logger.info('[notify-chat] Google Chat Notification sent successfully (fallback).', {
+        chatMessage: fallbackMessage,
+      });
+      return { ok: true, message: fallbackMessage };
     }
 
-    logger.info('[notify-chat] Google Chat Notification sent successfully.');
+    const data = (await res.json().catch(() => null)) as { name?: string } | null;
+    const messageName = typeof data?.name === 'string' ? data.name : undefined;
+    logger.info('[notify-chat] Google Chat Notification sent successfully.', {
+      chatMessage: messageName,
+    });
+    return { ok: true, message: messageName };
   } catch (err: any) {
     logger.warn('[notify-chat] Google Chat notification failed.', {
       message: err?.message || String(err),
     });
+    return { ok: false };
   }
 }
 

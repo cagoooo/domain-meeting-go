@@ -71,7 +71,7 @@ http://localhost/*
 ```
 
 - 每日上限數值在 `functions/src/auth-quota.ts` 的 `DAILY_LIMITS`（前端顯示用的 `DAILY_SUMMARY_LIMIT` 在 `src/app/page.tsx`，改的時候兩邊一起改）
-- 每次產生會議摘要都發 Google Chat 通知（Secret `GOOGLE_CHAT_WEBHOOK`），含使用者與今日剩餘；次數用完被擋發 ⛔ 警示（10 分鐘內同一人只推一則）
+- 每次產生會議摘要都發 Google Chat 通知（Secret `SMALL_TOOLS_CHAT_WEBHOOK_URL`，小工具專屬聊天室），含使用者與今日剩餘；次數用完被擋發 ⛔ 警示（10 分鐘內同一人只推一則）
 
 - Turnstile site key：GitHub repo **Variables** `TURNSTILE_SITE_KEY`（公開值）
 - Turnstile secret key：Firebase Secret Manager `TURNSTILE_SECRET`

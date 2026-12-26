@@ -117,8 +117,8 @@ function cleanMeetingData(data) {
 // secrets 由 firebase functions:secrets:set 設定，未設定時各管道各自 noop
 const lineChannelAccessToken = (0, params_1.defineSecret)("LINE_CHANNEL_ACCESS_TOKEN");
 const lineAdminUserId = (0, params_1.defineSecret)("LINE_ADMIN_USER_ID");
-// Google Chat incoming webhook（免費・無則數上限・即時手機推播）
-const googleChatWebhook = (0, params_1.defineSecret)("GOOGLE_CHAT_WEBHOOK");
+// Google Chat incoming webhook（2026-12-26 起改送小工具專屬聊天室，對應 akai-e693f 的 COUNSELING_CHAT_WEBHOOK_URL）
+const googleChatWebhook = (0, params_1.defineSecret)("SMALL_TOOLS_CHAT_WEBHOOK_URL");
 // 每個 onCall 都要把這組 secrets 掛上去，notifyAdminAll() 才讀得到 .value()
 const NOTIFY_SECRETS = [lineChannelAccessToken, lineAdminUserId, googleChatWebhook];
 // 用來判斷「是不是同一種問題」的欄位（不含老師、會議等每次都不同的資訊）
