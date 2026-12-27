@@ -323,7 +323,6 @@ export default function Home() {
   const generateDescriptionsButtonRef = useRef<HTMLButtonElement>(null);
   const summaryPreviewRef = useRef<HTMLDivElement>(null);
   const summaryProgressRef = useRef<HTMLDivElement>(null);
-  const hasReportedUseRef = useRef(false);
   const loginPanelRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
@@ -840,21 +839,6 @@ export default function Home() {
     const { teachingArea, meetingTopic, meetingDate, communityMembers } = form.getValues();
     const meetingDateText = format(meetingDate, 'yyyy-MM-dd');
 
-    if (!hasReportedUseRef.current) {
-      hasReportedUseRef.current = true;
-      reportClientEvent({
-        status: 'started',
-        title: 'User started service',
-        stage: 'photo-description',
-        message: `Generating ${photos.length} photo descriptions`,
-        progress: 0,
-        teachingArea,
-        meetingTopic,
-        meetingDate: meetingDateText,
-        communityMembers,
-      });
-    }
-
     setIsGeneratingAllDescriptions(true);
     setDescriptionProgress(0);
 
@@ -940,7 +924,7 @@ export default function Home() {
 
     setIsGeneratingAllDescriptions(false);
     toast({ title: '照片描述處理完畢', description: '所有圖片已處理完成。' });
-  }, [form, photos, reportClientEvent, requireLogin, toast, validateAndFocusFirstMissing]);
+  }, [form, photos, requireLogin, toast, validateAndFocusFirstMissing]);
 
   const handleGenerateSingleDescription = useCallback(async (photoId: string) => {
     const photo = photos.find(p => p.id === photoId);
@@ -1038,8 +1022,16 @@ export default function Home() {
       setIsGeneratingSummary(false);
       setSummaryGenerationProgress(null);
       trackStatFail('summaryFail', classifyCallableError(error));
-      // functions/internal = 後端已發過失敗通知；其他（網路、人機驗證、上限）後端看不到，才由前端回報
-      if ((error as { code?: string })?.code !== 'functions/internal') reportClientEvent({
+      const errCode = (error as { code?: string })?.code;
+      // 僅針對未預期系統錯誤（如逾時、前端異常）即時通報；
+      // internal 後端已報，額度上限／未登入／格式不符／網路斷線屬非系統錯誤，進每日摘要即可不洗版
+      const skipImmediateAlert =
+        errCode === 'functions/internal' ||
+        errCode === 'functions/resource-exhausted' ||
+        errCode === 'functions/invalid-argument' ||
+        errCode === 'functions/unauthenticated' ||
+        errCode === 'functions/unavailable';
+      if (!skipImmediateAlert) reportClientEvent({
         status: 'failed',
         title: 'Summary generation failed',
         stage: 'summary-generation',
@@ -1050,7 +1042,6 @@ export default function Home() {
         meetingDate: meetingDateText,
         communityMembers,
       });
-      const errCode = (error as { code?: string })?.code;
       const errRemaining = (error as { details?: { remaining?: number } })?.details?.remaining;
       if (typeof errRemaining === 'number') setSummaryRemaining(errRemaining);
       else if (errCode === 'functions/resource-exhausted' && ((error as Error)?.message || '').includes('今天')) setSummaryRemaining(0);
@@ -1241,17 +1232,7 @@ export default function Home() {
     saveAs(blob, `會議報告_${displayTopic}_${format(new Date(), 'yyyyMMdd')}.docx`);
     trackStat('exportWord');
     toast({ title: '匯出成功', description: '優化版 Word 檔案已開始下載。' });
-
-    if (!isSampleMode) {
-      httpsCallable(functions, 'notifyExport')({
-        exportType: 'word',
-        teachingArea,
-        meetingTopic,
-        meetingDate: format(meetingDate, 'yyyy-MM-dd'),
-        communityMembers,
-      }).catch(() => { /* 通知失敗忽略 */ });
-    }
-  }, [summary, photos, form, isSampleMode, toast]);
+  }, [summary, photos, form, toast]);
 
   const exportToPDF = useCallback(() => {
     if (!summary) return;
@@ -1261,16 +1242,7 @@ export default function Home() {
       description: '請在對話框中選擇「另存為 PDF」並按下儲存即可下載報告。',
     });
 
-    const { teachingArea, meetingTopic, meetingDate, communityMembers } = form.getValues();
-    if (!isSampleMode) {
-      httpsCallable(functions, 'notifyExport')({
-        exportType: 'pdf',
-        teachingArea,
-        meetingTopic,
-        meetingDate: meetingDate ? format(meetingDate, 'yyyy-MM-dd') : '',
-        communityMembers,
-      }).catch(() => { /* 通知失敗忽略 */ });
-    }
+    const { teachingArea, meetingTopic, meetingDate } = form.getValues();
 
     // 瀏覽器「另存為 PDF」以頁面標題作為預設檔名。
     const pdfTitle = [
@@ -1293,7 +1265,7 @@ export default function Home() {
         throw error;
       }
     }, 400);
-  }, [summary, form, isSampleMode, toast]);
+  }, [summary, form, toast]);
 
   const allDescribed = photos.length > 0 && photos.every(p => !!p.description && !p.isGenerating);
   const canSummarize = allDescribed;

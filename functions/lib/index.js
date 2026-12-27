@@ -46,6 +46,7 @@ const notify_chat_1 = require("./notify-chat");
 const turnstile_1 = require("./turnstile");
 const rate_limit_1 = require("./rate-limit");
 const notify_throttle_1 = require("./notify-throttle");
+const notify_policy_1 = require("./notify-policy");
 const auth_quota_1 = require("./auth-quota");
 (0, app_1.initializeApp)();
 // 宣告使用 Secret Manager 中的 API Key
@@ -231,12 +232,14 @@ exports.reportClientEvent = (0, https_1.onCall)({
     const progress = typeof data.progress === "number"
         ? `${Math.max(0, Math.min(100, Math.round(data.progress)))}%`
         : safeText(data.progress, "未提供", 40);
-    // 2026-12-26 起「開始使用」等一般過程事件已納入每日 07:30 匿名摘要，不再逐筆即時推播；
-    // 僅 failed / warning 仍即時推 Google Chat（失敗亦推 LINE 備援）
-    if (status === "started" || status === "success") {
-        logger.info("[client-event] 非錯誤事件僅留底（已納入每日摘要）", {
+    const stage = safeText(data.stage, "未提供", 80);
+    const message = safeText(data.message, "未提供", 300);
+    // 2026-12-27 降噪規則：一般過程事件與非系統錯誤（額度上限、未登入、格式不符、離線斷網）
+    // 均納入每日 07:30 匿名摘要，不再即時推 Google Chat／LINE；僅真實錯誤即時告警
+    if (!(0, notify_policy_1.shouldNotifyClientEvent)({ status, stage, message })) {
+        logger.info("[client-event] 非即時告警事件僅留底（已納入每日摘要）", {
             status,
-            stage: safeText(data.stage, "未提供", 80),
+            stage,
         });
         return { ok: true, mode: "digest-only" };
     }
@@ -247,8 +250,8 @@ exports.reportClientEvent = (0, https_1.onCall)({
         fields: [
             { icon: "📌", label: "狀態", value: statusLabel(status) },
             { icon: "⏳", label: "進度", value: progress },
-            { icon: "🧩", label: "階段", value: safeText(data.stage, "未提供", 80) },
-            { icon: "📝", label: "說明", value: safeText(data.message, "未提供", 300) },
+            { icon: "🧩", label: "階段", value: stage },
+            { icon: "📝", label: "說明", value: message },
             ...(0, notify_line_1.meetingFields)(cleanMeetingData(data)),
         ],
         footerNote: safeText(data.userAgent, "client event", 120),
@@ -389,15 +392,8 @@ exports.generatePhotoDescriptions = (0, https_1.onCall)({
     }
     const quota = await (0, auth_quota_1.consumeDailyQuota)('photo', user.uid);
     if (!quota.ok) {
-        await notifyAdminAll({
-            status: 'warning',
-            title: '⛔ 照片描述今日上限已用完被擋',
-            appName: '領域共備GO',
-            fields: [
-                ...userFields(user, `0 / ${auth_quota_1.DAILY_LIMITS.photo} 張`),
-                { icon: '📝', label: '說明', value: `${user.email} 今日照片描述已達上限` },
-            ],
-        });
+        // 每日上限屬正常額度保護，前端已引導改用 Gemini 技能並計入每日 07:30 摘要，不再即時推聊天室
+        logger.info('[photo] 每日上限已用完被擋（已納入每日摘要）', { uid: user.uid });
         throw new https_1.HttpsError("resource-exhausted", (0, auth_quota_1.dailyExhaustedMessage)('photo'));
     }
     const startedAt = Date.now();
@@ -426,27 +422,33 @@ exports.generatePhotoDescriptions = (0, https_1.onCall)({
         const elapsedMs = Date.now() - startedAt;
         let userFacing;
         let alertCategory;
+        let errKind;
         const billingDepleted = /prepayment credits are depleted/i.test(errorMessage);
         if (billingDepleted) {
             userFacing = 'AI 服務無法使用：Gemini API 預付額度已耗盡，請管理員至 Google AI Studio 處理專案帳務後再試。';
             alertCategory = '💳 預付額度耗盡（重試無效）';
+            errKind = 'billing-depleted';
         }
         else if (errorMessage.includes('429') || errorMessage.includes('exhausted') || errorMessage.includes('503')) {
             userFacing = '模型目前忙碌中（配額限制），請稍候再試。';
             alertCategory = '🚦 配額限制 (429/503)';
+            errKind = 'rate-limited';
         }
         else if (errorMessage.includes('safety') || errorMessage.includes('blocked')) {
             userFacing = '因人臉隱私或安全機制限制，無法描述此圖片。建議拍攝側面、背面或遠景。';
             alertCategory = '🛡️ Safety Block';
+            errKind = 'safety-blocked';
         }
         else {
             userFacing = '分析失敗，請稍後再試一次。';
             alertCategory = '❓ 其他錯誤';
+            errKind = 'other';
         }
         const left = await (0, auth_quota_1.refundDailyQuota)('photo', user.uid, quota.date);
+        const notifyStatus = (0, notify_policy_1.photoErrorNotifyStatus)(errKind);
         await notifyAdminAll({
-            status: 'failed',
-            title: '❌ 照片描述失敗（已退回次數）',
+            status: notifyStatus,
+            title: notifyStatus === 'warning' ? '⚠️ 照片描述觸發安全過濾（已退回次數）' : '❌ 照片描述失敗（已退回次數）',
             appName: '領域共備GO',
             fields: [
                 ...userFields(user, left === null ? undefined : `照片 ${left} / ${auth_quota_1.DAILY_LIMITS.photo} 張`),
@@ -486,15 +488,8 @@ exports.generateMeetingSummary = (0, https_1.onCall)({
     }
     const quota = await (0, auth_quota_1.consumeDailyQuota)('summary', user.uid);
     if (!quota.ok) {
-        await notifyAdminAll({
-            status: 'warning',
-            title: '⛔ 今日次數已用完被擋',
-            appName: '領域共備GO',
-            fields: [
-                ...userFields(user, `0 / ${auth_quota_1.DAILY_LIMITS.summary} 次`),
-                { icon: '📝', label: '說明', value: `${user.email} 今日會議摘要已用完` },
-            ],
-        });
+        // 每日 3 次屬正常額度保護，前端已引導改用 Gemini 技能並計入每日 07:30 摘要，不再即時推聊天室
+        logger.info('[summary] 每日上限已用完被擋（已納入每日摘要）', { uid: user.uid });
         throw new https_1.HttpsError("resource-exhausted", (0, auth_quota_1.dailyExhaustedMessage)('summary'));
     }
     const startedAt = Date.now();
@@ -538,18 +533,13 @@ exports.generateMeetingSummary = (0, https_1.onCall)({
             });
             throw new https_1.HttpsError('internal', '會議摘要產生失敗，請稍後再試（這次不扣次數）。', { remaining: left ?? undefined });
         }
-        // 每次使用都通知（含使用者、今日剩餘、摘要長度與耗時）；回應前 await，避免背景工作被中斷
-        await notifyAdminAll({
-            status: 'success',
-            title: '✅ 有人使用了領域共備GO（會議摘要）',
-            appName: '領域共備GO',
-            fields: [
-                ...userFields(user, `${quota.remaining} / ${auth_quota_1.DAILY_LIMITS.summary} 次`),
-                ...(0, notify_line_1.meetingFields)(input),
-                { icon: '📷', label: '照片', value: `${photoCount} 張` },
-                { icon: '📝', label: '字數', value: `${output.summary.length}` },
-                { icon: '⏱️', label: '耗時', value: `${elapsedSec}s` },
-            ],
+        // 2026-12-27 降噪：正常產出成功不再逐筆推 Google Chat，統一由每日 07:30 匿名摘要彙整；僅於後端日誌留底
+        logger.info('[summary] 會議摘要成功（已納入每日摘要）', {
+            uid: user.uid,
+            remaining: quota.remaining,
+            photoCount,
+            summaryLength: output.summary.length,
+            elapsedSec,
         });
         return { summary: output.summary, remaining: quota.remaining, limit: auth_quota_1.DAILY_LIMITS.summary };
     }
