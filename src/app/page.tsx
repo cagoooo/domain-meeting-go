@@ -31,6 +31,10 @@ import {
   Pencil,
   Eye,
   RotateCcw,
+  Copy,
+  Check,
+  Trash2,
+  Users,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NextImage from 'next/image';
@@ -50,6 +54,21 @@ import {
   setStatsEnabled,
 } from '@/lib/usage-stats';
 import { buildSampleMeetingPack } from '@/lib/sample-meeting';
+import {
+  QUICK_TEACHING_AREAS,
+  DRAFT_STORAGE_KEY,
+  PRESETS_STORAGE_KEY,
+  hasMeaningfulDraft,
+  formatLocalIsoDate,
+  parseLocalIsoDate,
+  parseMeetingDraft,
+  upsertMemberPreset,
+  parseMemberPresets,
+  markdownToPlainText,
+  isHeicFile,
+  sanitizeFilenamePart,
+  type MemberPreset,
+} from '@/lib/report-helpers';
 import {
   BobaSupportDialog,
   BobaPillButton,
@@ -212,11 +231,11 @@ const StepCard = ({ index, accent, icon, kicker, title, status, children, id }: 
   </section>
 );
 
-type FieldLabelProps = { label: string; hint?: string; htmlFor?: string };
-const FieldLabel = ({ label, hint, htmlFor }: FieldLabelProps) => (
+type FieldLabelProps = { label: string; hint?: string; htmlFor?: string; action?: ReactNode };
+const FieldLabel = ({ label, hint, htmlFor, action }: FieldLabelProps) => (
   <label className="dmg-field__label" htmlFor={htmlFor}>
     <span>{label}</span>
-    {hint && <span className="dmg-field__hint">{hint}</span>}
+    {action ? action : hint && <span className="dmg-field__hint">{hint}</span>}
   </label>
 );
 
@@ -340,6 +359,13 @@ export default function Home() {
   const [isSampleMode, setIsSampleMode] = useState(false);
   const [isEditingSummary, setIsEditingSummary] = useState(false);
   const [statsEnabled, setStatsEnabledState] = useState(true);
+  // 草稿還原提示、本機常用社群成員記憶、一鍵複製狀態、HEIC 轉檔與 Word 匯出狀態
+  const [draftRestored, setDraftRestored] = useState(false);
+  const [draftReady, setDraftReady] = useState(false);
+  const [memberPresets, setMemberPresets] = useState<MemberPreset[]>([]);
+  const [copiedSummary, setCopiedSummary] = useState(false);
+  const [isConvertingHeic, setIsConvertingHeic] = useState(false);
+  const [isExportingWord, setIsExportingWord] = useState(false);
   // 請阿凱老師喝珍奶說明彈窗（一律先開說明窗，絕不自動彈出）
   const [bobaDialogOpen, setBobaDialogOpen] = useState(false);
   const [bobaSource, setBobaSource] = useState<BobaSource>('boba-quota');
@@ -438,6 +464,159 @@ export default function Home() {
     },
   });
 
+  // ── 載入本機草稿與常用社群成員記憶（純存老師瀏覽器，絕不傳後端）──
+  useEffect(() => {
+    try {
+      const savedPresets = parseMemberPresets(window.localStorage.getItem(PRESETS_STORAGE_KEY));
+      setMemberPresets(savedPresets);
+
+      const savedDraft = parseMeetingDraft(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+      if (savedDraft) {
+        form.reset({
+          teachingArea: savedDraft.teachingArea,
+          meetingType: savedDraft.meetingType,
+          meetingTopic: savedDraft.meetingTopic,
+          meetingDate: parseLocalIsoDate(savedDraft.meetingDateIso),
+          communityMembers: savedDraft.communityMembers,
+        });
+        if (savedDraft.summary) setSummary(savedDraft.summary);
+        setDraftRestored(true);
+      }
+    } catch {
+      /* 無痕模式或儲存受限時略過 */
+    } finally {
+      setDraftReady(true);
+    }
+  }, [form]);
+
+  const watchedArea = form.watch('teachingArea');
+  const watchedType = form.watch('meetingType');
+  const watchedTopic = form.watch('meetingTopic');
+  const watchedDate = form.watch('meetingDate');
+  const watchedMembers = form.watch('communityMembers');
+
+  // ── 自動暫存草稿（防抖 400ms；示範模式絕不覆蓋真實草稿）──
+  useEffect(() => {
+    if (!draftReady || isSampleMode) return;
+    const timer = setTimeout(() => {
+      try {
+        const draft = {
+          teachingArea: watchedArea || '',
+          meetingType: watchedType || '社群會議紀錄',
+          meetingTopic: watchedTopic || '',
+          meetingDateIso: watchedDate ? formatLocalIsoDate(watchedDate) : '',
+          communityMembers: watchedMembers || '',
+          summary: summary || '',
+          savedAt: Date.now(),
+        };
+        if (hasMeaningfulDraft(draft)) {
+          window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(draft));
+        } else {
+          window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+        }
+      } catch {
+        /* 空間受限時靜默略過 */
+      }
+    }, 400);
+    return () => clearTimeout(timer);
+  }, [draftReady, isSampleMode, watchedArea, watchedType, watchedTopic, watchedDate, watchedMembers, summary]);
+
+  const rememberCurrentPreset = useCallback((area: string, members: string) => {
+    if (!members.trim() || members.trim().length < 2) return;
+    setMemberPresets((prev) => {
+      const next = upsertMemberPreset(prev, area, members);
+      try {
+        window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  // 填完社群成員 1.2 秒後自動記進本機常用名單（示範模式不記錄）
+  useEffect(() => {
+    if (!draftReady || isSampleMode) return;
+    if (!watchedMembers || watchedMembers.trim().length < 2) return;
+    const timer = setTimeout(() => {
+      rememberCurrentPreset(watchedArea || '', watchedMembers);
+    }, 1200);
+    return () => clearTimeout(timer);
+  }, [draftReady, isSampleMode, watchedArea, watchedMembers, rememberCurrentPreset]);
+
+  const handleDeletePreset = useCallback((id: string) => {
+    setMemberPresets((prev) => {
+      const next = prev.filter((p) => p.id !== id);
+      try {
+        window.localStorage.setItem(PRESETS_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const handleClearDraft = useCallback(() => {
+    try {
+      window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+    } catch {
+      /* ignore */
+    }
+    photos.forEach((p) => {
+      if (!p.isSample && p.previewUrl.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+    });
+    form.reset({
+      teachingArea: '',
+      meetingType: '社群會議紀錄',
+      meetingTopic: '',
+      communityMembers: '',
+    });
+    setPhotos([]);
+    setSummary('');
+    setIsEditingSummary(false);
+    setDraftRestored(false);
+    setDescriptionProgress(null);
+    toast({ title: '已清除本機草稿', description: '可以重新填寫一份全新會議紀錄（常用成員記憶仍保留）。' });
+  }, [form, photos, toast]);
+
+  const handleCopySummary = useCallback(async () => {
+    if (!summary) return;
+    const { teachingArea, meetingType, meetingTopic, meetingDate, communityMembers } = form.getValues();
+    const plain = markdownToPlainText(summary, {
+      teachingArea,
+      meetingType,
+      meetingTopic,
+      meetingDateText: meetingDate ? format(meetingDate, 'yyyy-MM-dd') : '',
+      communityMembers,
+    });
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(plain);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = plain;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      setCopiedSummary(true);
+      setTimeout(() => setCopiedSummary(false), 2200);
+      toast({
+        title: '📋 已複製純文字摘要',
+        description: '已自動清除 Markdown 星號，可直接貼到 LINE 群組、校網公告或公文。',
+      });
+    } catch {
+      toast({
+        title: '複製失敗',
+        description: '請點「微調摘要文字」手動全選複製。',
+        variant: 'destructive',
+      });
+    }
+  }, [summary, form, toast]);
+
   useEffect(() => {
     const reportedMessages = new Set<string>();
     const MAX_REPORTS_PER_SESSION = 5;
@@ -507,25 +686,36 @@ export default function Home() {
     });
   };
 
-  // 送 AI 分析前縮圖（長邊 1600px JPEG）：後端有 payload 上限，也省 Gemini token；匯出仍用原圖
-  const downscaleForAi = (dataUrl: string, maxSide = 1600): Promise<string> => {
+  // 圖片等比壓縮（長邊 maxSide px JPEG）：用於 AI 分析省 token，也用於 Word 匯出瘦身防超大檔
+  const downscaleImage = (
+    dataUrl: string,
+    maxSide = 1600,
+    quality = 0.85
+  ): Promise<{ dataUrl: string; width: number; height: number }> => {
     return new Promise((resolve) => {
       const img = new Image();
       img.onload = () => {
         const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+        const width = Math.max(1, Math.round(img.width * scale));
+        const height = Math.max(1, Math.round(img.height * scale));
         const canvas = document.createElement('canvas');
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
+        canvas.width = width;
+        canvas.height = height;
         const ctx = canvas.getContext('2d');
-        if (!ctx) return resolve(dataUrl);
+        if (!ctx) return resolve({ dataUrl, width: img.width || 280, height: img.height || 180 });
         ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        resolve(canvas.toDataURL('image/jpeg', 0.85));
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(img, 0, 0, width, height);
+        resolve({ dataUrl: canvas.toDataURL('image/jpeg', quality), width, height });
       };
-      img.onerror = () => resolve(dataUrl);
+      img.onerror = () => resolve({ dataUrl, width: 280, height: 180 });
       img.src = dataUrl;
     });
+  };
+
+  const downscaleForAi = async (dataUrl: string, maxSide = 1600): Promise<string> => {
+    const res = await downscaleImage(dataUrl, maxSide, 0.85);
+    return res.dataUrl;
   };
 
   const addPhotoFiles = useCallback(
@@ -543,20 +733,16 @@ export default function Home() {
         return;
       }
 
-      const newPhotosPromises: Promise<Photo | null>[] = [];
+      const candidateFiles: File[] = [];
       let overflowCount = 0;
       let tooLargeCount = 0;
-      let heicCount = 0;
       let unsupportedCount = 0;
+      let heicConvertedCount = 0;
+      let heicFailedCount = 0;
 
       for (const file of files) {
-        const isHeic = /\.(heic|heif)$/i.test(file.name) || /image\/(heic|heif)/i.test(file.type);
-        if (isHeic) {
-          heicCount += 1;
-          trackStatFail('photoReject', 'file-unsupported', false);
-          continue;
-        }
-        if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+        const isHeic = isHeicFile(file);
+        if (!isHeic && !ACCEPTED_IMAGE_TYPES.includes(file.type)) {
           unsupportedCount += 1;
           trackStatFail('photoReject', 'file-unsupported', false);
           continue;
@@ -566,41 +752,91 @@ export default function Home() {
           trackStatFail('photoReject', 'file-too-large', false);
           continue;
         }
-        if (newPhotosPromises.length >= remainingSlots) {
+        if (candidateFiles.length >= remainingSlots) {
           overflowCount += 1;
           continue;
         }
-
-        const photoId = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-        const previewUrl = URL.createObjectURL(file);
-
-        newPhotosPromises.push(
-          readFileAsDataURL(file).then(async (dataUrl) => {
-            const dims = await readImageDimensions(dataUrl);
-            return {
-              id: photoId,
-              file,
-              previewUrl,
-              description: '',
-              isGenerating: false,
-              dataUrl,
-              width: dims.width,
-              height: dims.height,
-            };
-          })
-        );
+        candidateFiles.push(file);
       }
 
-      if (heicCount > 0) {
+      const hasHeicInBatch = candidateFiles.some((f) => isHeicFile(f));
+      let heicConverter: ((args: { blob: Blob; type: 'image/jpeg'; quality?: number }) => Promise<Blob>) | null = null;
+      if (hasHeicInBatch) {
+        setIsConvertingHeic(true);
         toast({
-          title: `偵測到 ${heicCount} 張 iPhone HEIC 照片`,
-          description: '瀏覽器無法直接讀取 HEIC，請改選 JPG／PNG／WebP（或在手機相簿分享轉存 JPG 後再傳）。',
+          title: '📱 偵測到 iPhone HEIC 照片',
+          description: '正在瀏覽器本機自動轉成 JPG，請稍候幾秒（照片不經外部伺服器）…',
+        });
+        try {
+          const mod = await import('heic-to/csp');
+          heicConverter = mod.heicTo;
+        } catch {
+          heicConverter = null;
+        }
+      }
+
+      const newPhotos: Photo[] = [];
+      try {
+        for (const rawFile of candidateFiles) {
+          let fileToUse = rawFile;
+          if (isHeicFile(rawFile)) {
+            if (!heicConverter) {
+              heicFailedCount += 1;
+              trackStatFail('photoReject', 'file-unsupported', false);
+              continue;
+            }
+            try {
+              const jpegBlob = await heicConverter({
+                blob: rawFile,
+                type: 'image/jpeg',
+                quality: 0.88,
+              });
+              const jpegName = rawFile.name.replace(/\.(heic|heif)$/i, '.jpg');
+              fileToUse = new File([jpegBlob], jpegName, { type: 'image/jpeg' });
+              heicConvertedCount += 1;
+            } catch {
+              heicFailedCount += 1;
+              trackStatFail('photoReject', 'file-unsupported', false);
+              continue;
+            }
+          }
+
+          const photoId = `${fileToUse.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+          const previewUrl = URL.createObjectURL(fileToUse);
+          const dataUrl = await readFileAsDataURL(fileToUse);
+          const dims = await readImageDimensions(dataUrl);
+          newPhotos.push({
+            id: photoId,
+            file: fileToUse,
+            previewUrl,
+            description: '',
+            isGenerating: false,
+            dataUrl,
+            width: dims.width,
+            height: dims.height,
+          });
+        }
+      } finally {
+        if (hasHeicInBatch) setIsConvertingHeic(false);
+      }
+
+      if (heicConvertedCount > 0) {
+        toast({
+          title: `📱 已自動轉換 ${heicConvertedCount} 張 iPhone HEIC 照片`,
+          description: '轉成 JPG 成功，現在可以直接按「產生照片描述」囉！',
+        });
+      }
+      if (heicFailedCount > 0) {
+        toast({
+          title: `有 ${heicFailedCount} 張 HEIC 照片無法轉檔`,
+          description: '檔案可能損毀或格式特殊，建議先在手機相簿轉存 JPG 後再傳。',
           variant: 'destructive',
         });
-      } else if (unsupportedCount > 0) {
+      }
+      if (unsupportedCount > 0) {
         toast({
           title: `有 ${unsupportedCount} 個檔案格式不支援`,
-          description: '請上傳 JPG、PNG 或 WebP 格式的照片。',
+          description: '請上傳 JPG、PNG、WebP 或 iPhone HEIC 照片。',
           variant: 'destructive',
         });
       }
@@ -618,12 +854,10 @@ export default function Home() {
         });
       }
 
-      const validNewPhotos = (await Promise.all(newPhotosPromises)).filter((p): p is Photo => p !== null);
-
-      if (validNewPhotos.length > 0) {
+      if (newPhotos.length > 0) {
         setIsSampleMode(false);
-        trackStat('photoAdd', validNewPhotos.length);
-        setPhotos((prev) => [...prev, ...validNewPhotos].slice(0, MAX_PHOTOS));
+        trackStat('photoAdd', newPhotos.length);
+        setPhotos((prev) => [...prev, ...newPhotos].slice(0, MAX_PHOTOS));
         setTimeout(() => {
           generateDescriptionsButtonRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 300);
@@ -724,18 +958,40 @@ export default function Home() {
     photos.forEach((p) => {
       if (!p.isSample && p.previewUrl.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
     });
-    form.reset({
-      teachingArea: '',
-      meetingType: '社群會議紀錄',
-      meetingTopic: '',
-      communityMembers: '',
-    });
+    let restored: ReturnType<typeof parseMeetingDraft> = null;
+    try {
+      restored = parseMeetingDraft(window.localStorage.getItem(DRAFT_STORAGE_KEY));
+    } catch {
+      restored = null;
+    }
+    if (restored) {
+      form.reset({
+        teachingArea: restored.teachingArea,
+        meetingType: restored.meetingType,
+        meetingTopic: restored.meetingTopic,
+        meetingDate: parseLocalIsoDate(restored.meetingDateIso),
+        communityMembers: restored.communityMembers,
+      });
+      setSummary(restored.summary);
+      setDraftRestored(true);
+    } else {
+      form.reset({
+        teachingArea: '',
+        meetingType: '社群會議紀錄',
+        meetingTopic: '',
+        communityMembers: '',
+      });
+      setSummary('');
+      setDraftRestored(false);
+    }
     setPhotos([]);
-    setSummary('');
     setIsEditingSummary(false);
     setIsSampleMode(false);
     setDescriptionProgress(null);
-    toast({ title: '已清空範例內容', description: '現在可以填入你自己的會議資料囉。' });
+    toast({
+      title: restored ? '已離開範例並還原原本草稿' : '已清空範例內容',
+      description: restored ? '你原本填到一半的會議草稿已幫你保留回來囉。' : '現在可以填入你自己的會議資料囉。',
+    });
   }, [form, photos, toast]);
 
   const handleToggleStats = useCallback((checked: boolean) => {
@@ -1061,12 +1317,21 @@ export default function Home() {
   }, [isGeneratingSummary, summaryGenerationProgress]);
 
   const exportToWord = useCallback(async () => {
-    if (!summary) return;
+    if (!summary || isExportingWord) return;
+    setIsExportingWord(true);
+    try {
     const { teachingArea, meetingType, meetingTopic, meetingDate, communityMembers } = form.getValues();
+    if (!isSampleMode) rememberCurrentPreset(teachingArea, communityMembers);
 
     const dynamicTitle = meetingType === '其他' ? '教師會議研究報告' : `${meetingType}成果報告`;
     const displayTopic = meetingType === '其他' ? meetingTopic : `${meetingType} - ${meetingTopic}`;
     const memberList = communityMembers.split(/[，,、\s]+/).filter(m => m.trim() !== '');
+    const DOCX_FONT = {
+      ascii: 'Calibri',
+      eastAsia: '微軟正黑體',
+      hAnsi: '微軟正黑體',
+      cs: '微軟正黑體',
+    };
 
     const dataUrlToUint8Array = (dataUrl: string) => {
       const base64 = dataUrl.split(',')[1];
@@ -1077,18 +1342,27 @@ export default function Home() {
       return bytes;
     };
 
+    // 匯出前將照片等比縮圖為 1600px 高品質 JPEG，大幅瘦身避免校務系統擋超大附件
+    const compressedPhotos = await Promise.all(
+      photos.map(async (photo) => {
+        if (!photo.dataUrl) return { photo, jpegDataUrl: '', width: 280, height: 180 };
+        const res = await downscaleImage(photo.dataUrl, 1600, 0.86);
+        return { photo, jpegDataUrl: res.dataUrl, width: res.width, height: res.height };
+      })
+    );
+
     const parseMarkdownToDocx = (text: string) => {
       const lines = text.split('\n');
       const elements: Paragraph[] = [];
       lines.forEach(line => {
         const trimmed = line.trim();
-        if (!trimmed) { elements.push(new Paragraph({ children: [new TextRun('')] })); return; }
+        if (!trimmed) { elements.push(new Paragraph({ children: [new TextRun({ text: '', font: DOCX_FONT })] })); return; }
         if (trimmed.startsWith('### ')) {
-          elements.push(new Paragraph({ children: [new TextRun({ text: trimmed.replace('### ', ''), bold: true, size: 28, color: '2c3e50' })], heading: HeadingLevel.HEADING_3, spacing: { before: 300, after: 150 } }));
+          elements.push(new Paragraph({ children: [new TextRun({ text: trimmed.replace('### ', ''), bold: true, size: 26, color: '2c3e50', font: DOCX_FONT })], heading: HeadingLevel.HEADING_3, spacing: { before: 280, after: 140 } }));
           return;
         }
         if (trimmed.startsWith('## ')) {
-          elements.push(new Paragraph({ children: [new TextRun({ text: trimmed.replace('## ', ''), bold: true, size: 32, color: '1a252f' })], heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }));
+          elements.push(new Paragraph({ children: [new TextRun({ text: trimmed.replace('## ', ''), bold: true, size: 30, color: '1a252f', font: DOCX_FONT })], heading: HeadingLevel.HEADING_2, spacing: { before: 360, after: 180 } }));
           return;
         }
         const isOrderedList = /^\d+\.\s/.test(trimmed);
@@ -1098,141 +1372,161 @@ export default function Home() {
           const prefix = isOrderedList ? `${trimmed.match(/^\d+\./)![0]} ` : '';
           const parts = content.split(/(\*\*.*?\*\*)/);
           const children = [
-            ...(prefix ? [new TextRun(prefix)] : []),
-            ...parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true }) : new TextRun(part)),
+            ...(prefix ? [new TextRun({ text: prefix, font: DOCX_FONT })] : []),
+            ...parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true, font: DOCX_FONT }) : new TextRun({ text: part, font: DOCX_FONT })),
           ];
-          elements.push(new Paragraph({ children, bullet: isUnorderedList ? { level: 0 } : undefined, indent: { left: 720 }, spacing: { before: 80, after: 80 } }));
+          elements.push(new Paragraph({ children, bullet: isUnorderedList ? { level: 0 } : undefined, indent: { left: 720 }, spacing: { before: 80, after: 80, line: 320 } }));
           return;
         }
         const parts = trimmed.split(/(\*\*.*?\*\*)/);
-        const children = parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true }) : new TextRun(part));
-        elements.push(new Paragraph({ children, spacing: { before: 120, after: 120 } }));
+        const children = parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true, font: DOCX_FONT }) : new TextRun({ text: part, font: DOCX_FONT }));
+        elements.push(new Paragraph({ children, spacing: { before: 120, after: 120, line: 320 } }));
       });
       return elements;
     };
 
-    /* ─────────────────────────────────────────────────────────
-     * 照片紀錄 — 2×2 表格版型（v0.5.3）
-     *   ┌──────────────┬──────────────┐
-     *   │   Photo A    │   Photo B    │   ← 圖片列
-     *   ├──────────────┼──────────────┤
-     *   │ 說明: descA  │ 說明: descB  │   ← 說明列
-     *   ├──────────────┼──────────────┤
-     *   │   Photo C    │   Photo D    │
-     *   ├──────────────┼──────────────┤
-     *   │ 說明: descC  │ 說明: descD  │
-     *   └──────────────┴──────────────┘
-     * ───────────────────────────────────────────────────────── */
-    const makePhotoCell = (photo: Photo | undefined) => {
-      if (photo?.dataUrl) {
+    const makePhotoCell = (item: (typeof compressedPhotos)[number] | undefined) => {
+      if (item?.jpegDataUrl) {
         return new TableCell({
           width: { size: 50, type: WidthType.PERCENTAGE },
           verticalAlign: VerticalAlign.CENTER,
           margins: { top: 100, bottom: 100, left: 100, right: 100 },
           children: [new Paragraph({
             children: [new ImageRun({
-              data: dataUrlToUint8Array(photo.dataUrl),
-              transformation: fitBox(photo.width || 280, photo.height || 180, 280, 180),
-            } as any)],
+              type: 'jpg',
+              data: dataUrlToUint8Array(item.jpegDataUrl),
+              transformation: fitBox(item.width, item.height, 280, 180),
+            })],
             alignment: AlignmentType.CENTER,
           })],
         });
       }
       return new TableCell({
         width: { size: 50, type: WidthType.PERCENTAGE },
-        children: [new Paragraph({ children: [new TextRun('')] })],
+        children: [new Paragraph({ children: [new TextRun({ text: '', font: DOCX_FONT })] })],
       });
     };
 
-    const makeDescCell = (photo: Photo | undefined) => new TableCell({
+    const makeDescCell = (item: (typeof compressedPhotos)[number] | undefined) => new TableCell({
       width: { size: 50, type: WidthType.PERCENTAGE },
       shading: { fill: 'f8f9fa' },
       margins: { top: 120, bottom: 120, left: 140, right: 140 },
       children: [new Paragraph({
         children: [
-          new TextRun({ text: '說明：', bold: true, color: '495057' }),
-          new TextRun({ text: photo?.description || '' }),
+          new TextRun({ text: '說明：', bold: true, color: '495057', font: DOCX_FONT }),
+          new TextRun({ text: item?.photo.description || '', font: DOCX_FONT }),
         ],
-        spacing: { before: 60, after: 60 },
+        spacing: { before: 60, after: 60, line: 300 },
       })],
     });
 
     const photoTableRows: TableRow[] = [];
-    for (let i = 0; i < photos.length; i += 2) {
-      const photoA = photos[i];
-      const photoB = photos[i + 1];
-      // 照片列
+    for (let i = 0; i < compressedPhotos.length; i += 2) {
+      const photoA = compressedPhotos[i];
+      const photoB = compressedPhotos[i + 1];
       photoTableRows.push(new TableRow({
         children: [makePhotoCell(photoA), makePhotoCell(photoB)],
       }));
-      // 說明列
       photoTableRows.push(new TableRow({
         children: [makeDescCell(photoA), makeDescCell(photoB)],
       }));
     }
 
     const doc = new Document({
+      styles: {
+        default: {
+          document: {
+            run: { font: DOCX_FONT, size: 22 },
+            paragraph: { spacing: { line: 320 } },
+          },
+          title: {
+            run: { font: DOCX_FONT, bold: true, size: 36, color: '1a252f' },
+          },
+          heading2: {
+            run: { font: DOCX_FONT, bold: true, size: 30, color: '1a252f' },
+          },
+          heading3: {
+            run: { font: DOCX_FONT, bold: true, size: 26, color: '2c3e50' },
+          },
+        },
+      },
       sections: [{
         properties: { page: { margin: { top: 1440, bottom: 1440, left: 1440, right: 1440 } } },
         children: [
-          new Paragraph({ text: `領域共備GO - ${dynamicTitle}`, heading: HeadingLevel.TITLE, alignment: AlignmentType.CENTER, spacing: { after: 500 } }),
+          new Paragraph({
+            children: [new TextRun({ text: `領域共備GO - ${dynamicTitle}`, bold: true, size: 36, color: '1a252f', font: DOCX_FONT })],
+            heading: HeadingLevel.TITLE,
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 480 },
+          }),
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
             margins: { top: 100, bottom: 100, left: 100, right: 100 },
             rows: [
               new TableRow({ children: [
-                new TableCell({ width: { size: 25, type: WidthType.PERCENTAGE }, shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '教學領域', bold: true, color: '495057' })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ width: { size: 75, type: WidthType.PERCENTAGE }, children: [new Paragraph({ text: teachingArea, alignment: AlignmentType.LEFT })] }),
+                new TableCell({ width: { size: 25, type: WidthType.PERCENTAGE }, shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '教學領域', bold: true, color: '495057', font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 75, type: WidthType.PERCENTAGE }, children: [new Paragraph({ children: [new TextRun({ text: teachingArea || '未填寫', font: DOCX_FONT })], alignment: AlignmentType.LEFT })] }),
               ] }),
               new TableRow({ children: [
-                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '會議主題', bold: true, color: '495057' })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ text: displayTopic, alignment: AlignmentType.LEFT })] }),
+                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '會議主題', bold: true, color: '495057', font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: displayTopic || '未填寫', font: DOCX_FONT })], alignment: AlignmentType.LEFT })] }),
               ] }),
               new TableRow({ children: [
-                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '會議日期', bold: true, color: '495057' })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ text: format(meetingDate, 'yyyy年MM月dd日'), alignment: AlignmentType.LEFT })] }),
+                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '會議日期', bold: true, color: '495057', font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: meetingDate ? format(meetingDate, 'yyyy年MM月dd日') : '未填寫', font: DOCX_FONT })], alignment: AlignmentType.LEFT })] }),
               ] }),
               new TableRow({ children: [
-                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '社群成員', bold: true, color: '495057' })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ children: [new Paragraph({ text: communityMembers, alignment: AlignmentType.LEFT })] }),
+                new TableCell({ shading: { fill: 'f8f9fa' }, children: [new Paragraph({ children: [new TextRun({ text: '社群成員', bold: true, color: '495057', font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ children: [new Paragraph({ children: [new TextRun({ text: communityMembers || '未填寫', font: DOCX_FONT })], alignment: AlignmentType.LEFT })] }),
               ] }),
             ],
           }),
-          new Paragraph({ text: '與會人員簽到表', heading: HeadingLevel.HEADING_2, spacing: { before: 600, after: 300 } }),
+          new Paragraph({ children: [new TextRun({ text: '與會人員簽到表', bold: true, size: 30, color: '1a252f', font: DOCX_FONT })], heading: HeadingLevel.HEADING_2, spacing: { before: 560, after: 280 } }),
           new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
             rows: [
               new TableRow({ children: [
-                new TableCell({ width: { size: 30, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '姓名', bold: true, size: 28 })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ width: { size: 35, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '簽到', bold: true, size: 28 })], alignment: AlignmentType.CENTER })] }),
-                new TableCell({ width: { size: 35, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '簽退', bold: true, size: 28 })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 30, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '姓名', bold: true, size: 26, font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 35, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '簽到', bold: true, size: 26, font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
+                new TableCell({ width: { size: 35, type: WidthType.PERCENTAGE }, shading: { fill: 'e9ecef' }, children: [new Paragraph({ children: [new TextRun({ text: '簽退', bold: true, size: 26, font: DOCX_FONT })], alignment: AlignmentType.CENTER })] }),
               ] }),
               ...memberList.map(member => new TableRow({ children: [
                 new TableCell({
                   verticalAlign: VerticalAlign.CENTER,
-                  children: [new Paragraph({ children: [new TextRun({ text: member, size: 32, bold: true })], alignment: AlignmentType.CENTER, spacing: { before: 200, after: 200 } })],
+                  children: [new Paragraph({ children: [new TextRun({ text: member, size: 30, bold: true, font: DOCX_FONT })], alignment: AlignmentType.CENTER, spacing: { before: 200, after: 200 } })],
                 }),
                 new TableCell({ children: [new Paragraph({ spacing: { before: 600, after: 600 } })] }),
                 new TableCell({ children: [new Paragraph({ spacing: { before: 600, after: 600 } })] }),
               ] })),
             ],
           }),
-          new Paragraph({ text: '照片紀錄', heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
+          new Paragraph({ children: [new TextRun({ text: '照片紀錄', bold: true, size: 30, color: '1a252f', font: DOCX_FONT })], heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
           ...(photoTableRows.length > 0 ? [new Table({
             width: { size: 100, type: WidthType.PERCENTAGE },
             rows: photoTableRows,
           })] : []),
-          new Paragraph({ text: '會議總結', heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
+          new Paragraph({ children: [new TextRun({ text: '會議總結', bold: true, size: 30, color: '1a252f', font: DOCX_FONT })], heading: HeadingLevel.HEADING_2, spacing: { before: 400, after: 200 } }),
           ...parseMarkdownToDocx(summary),
         ],
       }],
     });
 
     const blob = await Packer.toBlob(doc);
-    saveAs(blob, `會議報告_${displayTopic}_${format(new Date(), 'yyyyMMdd')}.docx`);
+    const safeTopic = sanitizeFilenamePart(displayTopic, '會議紀錄');
+    const datePart = meetingDate ? format(meetingDate, 'yyyyMMdd') : format(new Date(), 'yyyyMMdd');
+    saveAs(blob, `會議報告_${safeTopic}_${datePart}.docx`);
     trackStat('exportWord');
-    toast({ title: '匯出成功', description: '優化版 Word 檔案已開始下載。' });
-  }, [summary, photos, form, toast]);
+    const sizeLabel = blob.size >= 1024 * 1024
+      ? `${(blob.size / (1024 * 1024)).toFixed(1)} MB`
+      : `${Math.max(1, Math.round(blob.size / 1024))} KB`;
+    toast({
+      title: '匯出成功',
+      description: `已下載瘦身版 Word 報告（${sizeLabel}・微軟正黑體排版）。`,
+    });
+    } finally {
+      setIsExportingWord(false);
+    }
+  }, [summary, isExportingWord, photos, form, isSampleMode, rememberCurrentPreset, toast]);
 
   const exportToPDF = useCallback(() => {
     if (!summary) return;
@@ -1325,6 +1619,21 @@ export default function Home() {
               </div>
             </section>
 
+            {/* 本機自動暫存草稿還原提示條（僅存老師瀏覽器，不傳後端） */}
+            {draftRestored && !isSampleMode && (
+              <section className="dmg-draft-bar no-print" aria-live="polite">
+                <div className="dmg-draft-bar__text">
+                  <strong>📝 已自動還原上次編輯中的草稿</strong>
+                  <span>文字與摘要只暫存在本機瀏覽器（不傳伺服器）；若需匯出含照片報告，重新選取照片即可</span>
+                </div>
+                <div className="dmg-draft-bar__actions">
+                  <button type="button" className="dmg-btn dmg-btn--ghost dmg-btn--sm" onClick={handleClearDraft}>
+                    <Trash2 size={14} /> <span>清除草稿</span>
+                  </button>
+                </div>
+              </section>
+            )}
+
             {/* 免登入快速試玩範例條：手邊沒有照片也能 3 秒看期刊版型並試匯出 Word／PDF */}
             <section className={cn('dmg-demo-bar no-print', isSampleMode && 'is-active')}>
               <div className="dmg-demo-bar__text">
@@ -1396,6 +1705,21 @@ export default function Home() {
                       <FormControl>
                         <input id="teaching-area" className="dmg-input" placeholder="國語、數學、社會…" {...field} />
                       </FormControl>
+                      <div className="dmg-quick-chips no-print" role="group" aria-label="常用教學領域快速選擇">
+                        {QUICK_TEACHING_AREAS.map((area) => (
+                          <button
+                            key={area}
+                            type="button"
+                            className={cn('dmg-chip', field.value === area && 'is-active')}
+                            onClick={() => {
+                              field.onChange(area);
+                              form.clearErrors('teachingArea');
+                            }}
+                          >
+                            {area}
+                          </button>
+                        ))}
+                      </div>
                       <FormMessage />
                     </FormItem>
                   )} />
@@ -1436,7 +1760,22 @@ export default function Home() {
 
                   <FormField control={form.control} name="meetingDate" render={({ field }) => (
                     <FormItem id="field-meetingDate" className="dmg-field">
-                      <FieldLabel label="會議日期" htmlFor="meeting-date" />
+                      <FieldLabel
+                        label="會議日期"
+                        htmlFor="meeting-date"
+                        action={
+                          <button
+                            type="button"
+                            className="dmg-field__action no-print"
+                            onClick={() => {
+                              field.onChange(new Date());
+                              form.clearErrors('meetingDate');
+                            }}
+                          >
+                            一鍵填今天
+                          </button>
+                        }
+                      />
                       <Popover open={isDatePickerOpen} onOpenChange={setIsDatePickerOpen}>
                         <PopoverTrigger asChild>
                           <button
@@ -1462,6 +1801,39 @@ export default function Home() {
                       <FormControl>
                         <input id="community-members" className="dmg-input" placeholder="王老師、李老師…" {...field} />
                       </FormControl>
+                      {memberPresets.length > 0 && (
+                        <div className="dmg-preset-list no-print" aria-label="上次常用社群成員（僅存本機）">
+                          <span className="dmg-preset-label"><Users size={12} /> 帶入上次成員：</span>
+                          {memberPresets.map((preset) => (
+                            <span key={preset.id} className="dmg-preset-chip">
+                              <button
+                                type="button"
+                                className="dmg-preset-chip__btn"
+                                title={`${preset.area}：${preset.members}`}
+                                onClick={() => {
+                                  field.onChange(preset.members);
+                                  form.clearErrors('communityMembers');
+                                  if (!form.getValues('teachingArea')?.trim() && preset.area !== '常用社群') {
+                                    form.setValue('teachingArea', preset.area);
+                                    form.clearErrors('teachingArea');
+                                  }
+                                }}
+                              >
+                                <strong>{preset.area}</strong>
+                                {preset.members}
+                              </button>
+                              <button
+                                type="button"
+                                className="dmg-preset-chip__del"
+                                aria-label={`移除 ${preset.area} 常用成員記憶`}
+                                onClick={() => handleDeletePreset(preset.id)}
+                              >
+                                <X size={12} />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <FormMessage />
                     </FormItem>
                   )} />
@@ -1489,19 +1861,26 @@ export default function Home() {
                   <div className="dmg-upload__icon"><UploadCloud size={28} /></div>
                   <div>
                     <div className="dmg-upload__title">{isDragging ? '放開滑鼠即可加入照片' : '點擊或拖曳上傳照片'}</div>
-                    <div className="dmg-upload__sub">JPG / PNG / WEBP · 單檔 ≤ 20 MB · 最多 {MAX_PHOTOS} 張</div>
+                    <div className="dmg-upload__sub">JPG / PNG / WEBP / iPhone HEIC（自動轉檔）· 單檔 ≤ 20 MB · 最多 {MAX_PHOTOS} 張</div>
                   </div>
-                  <div className="dmg-upload__cta">選擇檔案</div>
+                  <div className="dmg-upload__cta">{isConvertingHeic ? '轉檔中…' : '選擇檔案'}</div>
                   <input
                     id="photo-upload"
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept="image/jpeg,image/png,image/webp"
+                    accept="image/jpeg,image/png,image/webp,.heic,.heif,image/heic,image/heif"
                     className="hidden"
                     onChange={handleFileChange}
                   />
                 </label>
+
+                {isConvertingHeic && (
+                  <div className="dmg-heic-note no-print" role="status" aria-live="polite">
+                    <Loader2 size={16} className="animate-spin shrink-0" />
+                    <span>正在瀏覽器本機將 iPhone HEIC 照片自動轉成 JPG（不經外部伺服器）…</span>
+                  </div>
+                )}
 
                 {photos.length > 0 && (
                   <div className="dmg-gallery">
@@ -1668,6 +2047,17 @@ export default function Home() {
                         <button
                           type="button"
                           className="dmg-btn dmg-btn--ghost dmg-btn--sm"
+                          onClick={handleCopySummary}
+                        >
+                          {copiedSummary ? (
+                            <><Check size={14} /> <span>已複製摘要</span></>
+                          ) : (
+                            <><Copy size={14} /> <span>複製純文字摘要</span></>
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          className="dmg-btn dmg-btn--ghost dmg-btn--sm"
                           onClick={() => setIsEditingSummary((prev) => !prev)}
                         >
                           {isEditingSummary ? (
@@ -1724,13 +2114,15 @@ export default function Home() {
                   <button
                     type="button"
                     className="dmg-export-card"
-                    disabled={!summary}
+                    disabled={!summary || isExportingWord}
                     onClick={exportToWord}
                   >
-                    <div className="dmg-export-card__icon"><Download size={22} /></div>
+                    <div className="dmg-export-card__icon">
+                      {isExportingWord ? <Loader2 size={22} className="animate-spin" /> : <Download size={22} />}
+                    </div>
                     <div>
-                      <div className="dmg-export-card__t">Word 文件</div>
-                      <div className="dmg-export-card__s">.docx · 含簽到表 · {photos.length} 張照片 · 摘要全文</div>
+                      <div className="dmg-export-card__t">{isExportingWord ? '正在瘦身壓縮並產生 Word…' : 'Word 文件'}</div>
+                      <div className="dmg-export-card__s">.docx · 微軟正黑體 · 圖片自動瘦身 · {photos.length} 張照片</div>
                     </div>
                     <div className="dmg-export-card__chev"><ChevronRight size={16} /></div>
                   </button>

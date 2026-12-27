@@ -13,7 +13,7 @@ const STATS_URL =
     ? 'https://asia-east1-akai-e693f.cloudfunctions.net/recordByokUsage'
     : '';
 
-export const APP_VERSION_TAG = 'v0.9.2';
+export const APP_VERSION_TAG = 'v0.10.0';
 
 const KEY_NO_STATS = 'dmg.noStats';
 const KEY_DAY_STATE = 'dmg.statsDay';
