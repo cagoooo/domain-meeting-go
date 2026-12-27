@@ -13,7 +13,7 @@ const STATS_URL =
     ? 'https://asia-east1-akai-e693f.cloudfunctions.net/recordByokUsage'
     : '';
 
-export const APP_VERSION_TAG = 'v0.11.1';
+export const APP_VERSION_TAG = 'v0.11.2';
 
 const KEY_NO_STATS = 'dmg.noStats';
 const KEY_DAY_STATE = 'dmg.statsDay';
@@ -146,6 +146,7 @@ function detectSource(): string {
   if (typeof navigator === 'undefined' || typeof document === 'undefined') return 'direct';
   const ua = navigator.userAgent || '';
   if (/\bLine\//i.test(ua)) return 'line';
+  if (/Barcelona|\bThreads\//i.test(ua)) return 'threads';
   if (/FBAN|FBAV|FB_IAB|Messenger/i.test(ua)) return 'facebook';
   if (/Instagram/i.test(ua)) return 'instagram';
   let host = '';

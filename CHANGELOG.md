@@ -4,6 +4,16 @@
 
 ---
 
+## [0.11.2] — 2026-12-27 🛡️ 強化 App 內建瀏覽器防護（支援 Threads 偵測＋雙層登入攔截）
+
+### ✨ 體驗與防護升級
+- **新增 Meta Threads 內建瀏覽器偵測**：補上 Android／iOS Threads 專屬特徵（`Barcelona` 與 `\bThreads\/`），同步套用於頁首逃脫腳本、第二層 Google 登入前檢查與匿名來源統計
+- **動態 App 提示＋一鍵複製網址＋可先體驗範例**：依偵測來源顯示對應名稱（如「Threads 內建瀏覽器」），Android 自動透過 `intent://` 喚起 Chrome（每分頁只試一次＋`iabEscape=1` 防循環＋「用 Chrome 開啟」鈕），iPhone 與 Android 皆新增「📋 複製本頁網址」鈕方便貼至 Safari／Chrome，並提供「先不登入，體驗範例看看」按鈕
+- **第二層登入攔截不撞 403**：即使使用者先關閉引導、之後點「用 Google 帳號登入」，仍會在呼叫 `signInWithPopup` 前攔截並重新喚出視覺引導頁與提醒，不會直撞 Google 403 錯誤頁
+- **內建瀏覽器雜訊錯誤過濾**：全域錯誤監聽自動忽略 `iabjs://`／瀏覽器外掛腳本、`Java object is gone` 與 WebView `IndexedDB createOrUpgrade` 系統雜訊
+
+---
+
 ## [0.11.1] — 2026-12-27 🧋 精簡重複珍奶按鈕，同屏最多僅呈現一處入口
 
 ### ✨ 體驗優化

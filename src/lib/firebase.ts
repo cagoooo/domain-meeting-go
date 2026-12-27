@@ -88,18 +88,30 @@ export async function migrateLegacySharedAuth(): Promise<void> {
   }
 }
 
-/** 和頁首 App 內建瀏覽器防護同一條判斷式 */
+/** 和頁首 App 內建瀏覽器防護同一條判斷式（含 Threads 的 Barcelona 識別字） */
 export const isInAppBrowser = () =>
   typeof navigator !== "undefined" &&
-  /FBAN|FBAV|FB_IAB|Instagram|Messenger|MicroMessenger|KAKAOTALK|\bLine\//i.test(navigator.userAgent || "");
+  /FBAN|FBAV|FB_IAB|Instagram|Barcelona|\bThreads\/|Messenger|MicroMessenger|KAKAOTALK|\bLine\//i.test(
+    navigator.userAgent || ""
+  );
 
-/** 回傳 null = 使用者取消（或在 App 內建瀏覽器中，已提醒改用瀏覽器） */
+/** 回傳 null = 使用者取消（或在 App 內建瀏覽器中，已提醒並重新顯示改用瀏覽器引導） */
 export async function signInWithGoogle(): Promise<User | null> {
-  // App 內建瀏覽器（LINE／FB 等）：Google 禁止在此登入（403 disallowed_useragent）。
-  // 頁首防護會自動跳轉／引導；這裡再提醒一次，不開登入視窗。
+  // App 內建瀏覽器（Threads／LINE／FB 等）：Google 禁止在此登入（403 disallowed_useragent）。
+  // 頁首防護會自動跳轉／引導；使用者按「先不登入，體驗範例看看」後又按登入時，在這裡再提醒一次並喚回引導，不開登入視窗。
   if (isInAppBrowser()) {
+    const showGuide = (window as Window & { __showInAppGuide?: () => void }).__showInAppGuide;
+    if (typeof showGuide === "function") {
+      try {
+        showGuide();
+      } catch (e) {
+        /* 引導顯示異常時退回下方 alert */
+      }
+    }
     try {
-      window.alert("您目前在 App 內建瀏覽器（LINE／FB 等）中，Google 基於安全政策禁止在此登入。\n\n請點右上／右下角「⋯」→ 選「用預設瀏覽器開啟」後再登入。");
+      window.alert(
+        "您目前在 App 內建瀏覽器（Threads／LINE／FB 等）中，Google 基於安全政策禁止在此登入。\n\n請點右上／右下角「⋯」→ 選「用預設瀏覽器開啟」後再登入。"
+      );
     } catch (e) {
       /* 部分 App 不允許 alert */
     }

@@ -54,16 +54,17 @@ export default function RootLayout({
   return (
     <html lang="zh-TW" className={inter.variable}>
       <head>
-        {/* 🛡️ App 內建瀏覽器防護（變體 A：AI 功能必須登入，引導不可關閉）：Google OAuth 禁止在 WebView 登入（403 disallowed_useragent）
+        {/* 🛡️ App 內建瀏覽器防護（變體 B＋第二層登入前攔截）：Google OAuth 禁止在 WebView 登入（403 disallowed_useragent）
             LINE → 自動帶 openExternalBrowser=1 跳系統預設瀏覽器
-            FB/IG/Messenger/微信/Kakao → Android 自動用 intent:// 叫出 Chrome 開本頁（只試一次），並顯示引導與「用 Chrome 開啟」按鈕；iPhone 只能顯示引導 */}
+            Threads(Barcelona)/FB/IG/Messenger/微信/Kakao → Android 先畫引導、300ms 後用 intent:// 自動叫出 Chrome（只試一次，帶 iabEscape=1 防循環），附「用 Chrome 開啟」與「複製網址」按鈕；iPhone 顯示引導與「複製網址」按鈕 */}
         <script
           dangerouslySetInnerHTML={{
             __html: String.raw`
                 (function () {
                     var ua = navigator.userAgent || "";
                     var isLine = /\bLine\//i.test(ua);
-                    var isOtherInApp = /FBAN|FBAV|FB_IAB|Instagram|Messenger|MicroMessenger|KAKAOTALK/i.test(ua);
+                    var isThreads = /Barcelona|\bThreads\//i.test(ua);
+                    var isOtherInApp = /FBAN|FBAV|FB_IAB|Instagram|Barcelona|\bThreads\/|Messenger|MicroMessenger|KAKAOTALK/i.test(ua);
                     var isAndroid = /Android/i.test(ua);
 
                     if (isLine && location.search.indexOf("openExternalBrowser=1") === -1) {
@@ -73,6 +74,15 @@ export default function RootLayout({
                         return;
                     }
                     if (!isOtherInApp && !isLine) return;
+
+                    var appLabel = isLine ? "LINE"
+                        : isThreads ? "Threads"
+                        : /Instagram/i.test(ua) ? "Instagram"
+                        : /Messenger/i.test(ua) ? "Messenger"
+                        : /FBAN|FBAV|FB_IAB/i.test(ua) ? "Facebook"
+                        : /MicroMessenger/i.test(ua) ? "微信"
+                        : /KAKAOTALK/i.test(ua) ? "KakaoTalk"
+                        : "App";
 
                     // Android：用 intent:// 指定 Chrome 開啟本頁（保留 query 與 hash）。
                     // 沒裝 Chrome 時改回內建瀏覽器開「帶 iabEscape=1 的本頁」，不再重試，避免無限跳轉。
@@ -88,32 +98,87 @@ export default function RootLayout({
                     var autoJump = false;
                     if (chromeIntent) {
                         autoJump = location.search.indexOf("iabEscape=1") === -1;
-                        try { autoJump = autoJump && sessionStorage.getItem("iabEscapeTried") !== "1"; } catch (e) { }
+                        try { autoJump = autoJump && sessionStorage.getItem("iabEscapeTried") !== "1"; } catch (e) { /* ignore */ }
                     }
 
-                    // 自動跳轉沒生效（舊版 App、沒裝 Chrome、iPhone）→ 顯示全版引導，避免使用者白撞 Google 封鎖
-                    document.addEventListener("DOMContentLoaded", function () {
+                    var cleanUrl = location.href.split("#")[0]
+                        .replace(/([?&])(iabEscape|openExternalBrowser)=1(&?)/g, function (_m, p1, _p2, p3) {
+                            return p3 ? p1 : "";
+                        })
+                        .replace(/[?&]$/, "") + location.hash;
+
+                    function mountGuide(allowAutoJump) {
+                        if (document.getElementById && document.getElementById("inapp-browser-guide")) return;
                         var d = document.createElement("div");
                         d.id = "inapp-browser-guide";
-                        d.style.cssText = "position:fixed;inset:0;z-index:99999;background:#0f172a;color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,'Microsoft JhengHei',sans-serif;";
+                        d.style.cssText = "position:fixed;inset:0;z-index:99999;background:rgba(15,23,42,0.96);color:#fff;display:flex;align-items:center;justify-content:center;padding:24px;overflow-y:auto;font-family:system-ui,'Microsoft JhengHei',sans-serif;";
                         var chromeBtn = chromeIntent
-                            ? '<a id="inapp-open-chrome" href="' + chromeIntent.replace(/"/g, "&quot;") + '" style="display:block;margin:22px 0 4px;padding:14px 18px;border-radius:999px;background:#22c55e;color:#052e16;font-size:17px;font-weight:800;text-decoration:none;">用 Chrome 開啟</a>'
-                                + '<p style="font-size:13px;color:#94a3b8;margin:8px 0 18px;">按了沒反應，再照下面的方法</p>'
+                            ? '<a id="inapp-open-chrome" href="' + chromeIntent.replace(/"/g, "&quot;") + '" style="display:block;margin:20px 0 4px;padding:14px 18px;border-radius:999px;background:#22c55e;color:#052e16;font-size:17px;font-weight:800;text-decoration:none;">用 Chrome 開啟</a>'
+                                + '<p style="font-size:13px;color:#94a3b8;margin:8px 0 14px;">按了沒反應，再照下面的方法</p>'
                             : "";
-                        d.innerHTML = '<div style="max-width:420px;width:100%;box-sizing:border-box;text-align:center;background:#1e293b;border-radius:16px;padding:32px 26px;">'
-                            + '<div style="font-size:52px;">🌐</div>'
-                            + '<h4 style="font-weight:800;margin:14px 0 10px;">請改用瀏覽器開啟</h4>'
-                            + '<p style="font-size:15px;line-height:1.8;color:#cbd5e1;margin:0;">您目前在 <b style="color:#fbbf24;">App 內建瀏覽器</b>（LINE／FB 等）中開啟本頁，Google 基於安全政策<b>禁止在此環境登入</b>。</p>'
+                        var copyBtn = '<button type="button" id="inapp-copy-url" style="display:block;width:100%;margin:' + (chromeIntent ? "0 0 14px" : "18px 0 14px") + ';padding:12px 16px;border-radius:999px;background:#334155;border:1px solid #64748b;color:#f8fafc;font-size:15px;font-weight:700;cursor:pointer;">📋 複製本頁網址（貼到瀏覽器開啟）</button>';
+                        d.innerHTML = '<div style="max-width:420px;width:100%;box-sizing:border-box;text-align:center;background:#1e293b;border-radius:18px;padding:30px 24px;margin:auto;box-shadow:0 20px 50px rgba(0,0,0,0.45);">'
+                            + '<div style="font-size:50px;">🌐</div>'
+                            + '<h4 style="font-size:21px;font-weight:800;margin:12px 0 10px;">請改用瀏覽器開啟</h4>'
+                            + '<p style="font-size:15px;line-height:1.8;color:#cbd5e1;margin:0;">您目前在 <b style="color:#fbbf24;">' + appLabel + ' 內建瀏覽器</b>中開啟本頁，Google 基於安全政策<b>禁止在此環境登入</b>。</p>'
                             + chromeBtn
-                            + '<p style="font-size:15px;line-height:1.8;color:#cbd5e1;margin:' + (chromeIntent ? "0" : "14px 0 0") + ';">請點右上／右下角「<b>⋯</b>」→ 選「<b style="color:#4ade80;">用預設瀏覽器開啟</b>」。<br><br>💡 也可以把本站「加入主畫面」，之後從桌面圖示開啟最穩定。</p>'
+                            + copyBtn
+                            + '<p style="font-size:15px;line-height:1.8;color:#cbd5e1;margin:0;">請點右上／右下角「<b>⋯</b>」→ 選「<b style="color:#4ade80;">用預設瀏覽器開啟</b>」（或「在瀏覽器中開啟」）。<br><br>💡 也可以把本站「加入主畫面」，之後從桌面圖示開啟最穩定。</p>'
+                            + '<button type="button" id="inapp-guide-dismiss" onclick="this.parentNode.parentNode.remove()" style="margin-top:18px;background:transparent;border:1px solid #475569;color:#cbd5e1;border-radius:999px;padding:10px 18px;font-size:14px;cursor:pointer;">先不登入，體驗範例看看</button>'
                             + '</div>';
-                        document.body.appendChild(d);
+                        (document.body || document.documentElement).appendChild(d);
+
+                        var copyEl = d.querySelector ? d.querySelector("#inapp-copy-url") : null;
+                        if (copyEl && copyEl.addEventListener) {
+                            copyEl.addEventListener("click", function () {
+                                var done = function () {
+                                    copyEl.textContent = "✓ 已複製網址，請貼到 Safari / Chrome 開啟";
+                                    copyEl.style.background = "#15803d";
+                                    copyEl.style.borderColor = "#4ade80";
+                                };
+                                if (navigator.clipboard && navigator.clipboard.writeText) {
+                                    navigator.clipboard.writeText(cleanUrl).then(done).catch(function () {
+                                        try {
+                                            var ta = document.createElement("textarea");
+                                            ta.value = cleanUrl;
+                                            ta.style.cssText = "position:fixed;opacity:0;";
+                                            document.body.appendChild(ta);
+                                            ta.select();
+                                            document.execCommand("copy");
+                                            ta.remove();
+                                            done();
+                                        } catch (e) { /* ignore */ }
+                                    });
+                                } else {
+                                    try {
+                                        var ta = document.createElement("textarea");
+                                        ta.value = cleanUrl;
+                                        ta.style.cssText = "position:fixed;opacity:0;";
+                                        document.body.appendChild(ta);
+                                        ta.select();
+                                        document.execCommand("copy");
+                                        ta.remove();
+                                        done();
+                                    } catch (e) { /* ignore */ }
+                                }
+                            });
+                        }
+
                         // 先把引導畫出來再自動叫 Chrome：就算跳轉被 App 擋下，畫面也不會停在空白
-                        if (autoJump) {
-                            try { sessionStorage.setItem("iabEscapeTried", "1"); } catch (e) { }
+                        if (allowAutoJump && autoJump) {
+                            try { sessionStorage.setItem("iabEscapeTried", "1"); } catch (e) { /* ignore */ }
                             setTimeout(function () { location.href = chromeIntent; }, 300);
                         }
-                    });
+                    }
+
+                    window.__showInAppGuide = function () { mountGuide(false); };
+
+                    // 自動跳轉沒生效（舊版 App、沒裝 Chrome、iPhone）→ 顯示全版引導，避免使用者白撞 Google 封鎖
+                    if (document.readyState === "loading") {
+                        document.addEventListener("DOMContentLoaded", function () { mountGuide(true); });
+                    } else {
+                        mountGuide(true);
+                    }
                 })();
             `,
           }}

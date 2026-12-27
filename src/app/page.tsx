@@ -654,10 +654,22 @@ export default function Home() {
       });
     };
 
+    const isInAppWebViewNoise = (filename: string | undefined, message: string) => {
+      // App 內建瀏覽器或外掛注入的非 http(s) 腳本（如臉書 iabjs://、chrome-extension://）
+      if (filename && !/^https?:\/\//i.test(filename)) return true;
+      // 臉書／Threads Android WebView 關閉時或 iOS WebView 離線快取受限的系統雜訊
+      if (/Error invoking postMessage:\s*Java object is gone/i.test(message)) return true;
+      if (/IndexedDB transaction ['"]?createOrUpgrade['"]? failed/i.test(message)) return true;
+      return false;
+    };
+
     const onError = (event: ErrorEvent) => {
       // 跨網域腳本（無 CORS 標頭）會被瀏覽器遮蔽成 "Script error."，無檔名無行號，
       // 通常來自第三方腳本或瀏覽器擴充功能，不是本站程式碼問題，直接忽略避免噪音。
       if ((event.message === 'Script error.' || event.message === 'Script error') && !event.filename) {
+        return;
+      }
+      if (isInAppWebViewNoise(event.filename, event.message || '')) {
         return;
       }
       const stack = event.error instanceof Error ? event.error.stack : undefined;
@@ -669,6 +681,10 @@ export default function Home() {
 
     const onUnhandledRejection = (event: PromiseRejectionEvent) => {
       const reason = event.reason;
+      const rawMessage = reason instanceof Error ? reason.message : String(reason || 'Unknown promise rejection');
+      if (isInAppWebViewNoise(undefined, rawMessage)) {
+        return;
+      }
       const message =
         reason instanceof Error
           ? `${reason.message}${reason.stack ? `\n${reason.stack.slice(0, 500)}` : ''}`
