@@ -231,6 +231,15 @@ exports.reportClientEvent = (0, https_1.onCall)({
     const progress = typeof data.progress === "number"
         ? `${Math.max(0, Math.min(100, Math.round(data.progress)))}%`
         : safeText(data.progress, "未提供", 40);
+    // 2026-12-26 起「開始使用」等一般過程事件已納入每日 07:30 匿名摘要，不再逐筆即時推播；
+    // 僅 failed / warning 仍即時推 Google Chat（失敗亦推 LINE 備援）
+    if (status === "started" || status === "success") {
+        logger.info("[client-event] 非錯誤事件僅留底（已納入每日摘要）", {
+            status,
+            stage: safeText(data.stage, "未提供", 80),
+        });
+        return { ok: true, mode: "digest-only" };
+    }
     await notifyAdminAll({
         status,
         title: safeText(data.title, `使用服務${statusLabel(status)}`, 80),
@@ -247,6 +256,8 @@ exports.reportClientEvent = (0, https_1.onCall)({
     return { ok: true };
 });
 let _aiInstance = null;
+let _photoPrompt = null;
+let _summaryPrompt = null;
 function getAiInstance() {
     if (!_aiInstance) {
         _aiInstance = (0, genkit_1.genkit)({
@@ -256,45 +267,11 @@ function getAiInstance() {
     }
     return _aiInstance;
 }
-// ------------------------------------
-// 1. 生成照片描述 (generatePhotoDescriptions)
-// ------------------------------------
-exports.generatePhotoDescriptions = (0, https_1.onCall)({
-    ...CALLABLE_BASE,
-    secrets: [geminiApiKey, ...NOTIFY_SECRETS],
-    timeoutSeconds: 120,
-}, async (request) => {
-    logMissingAppCheck("generatePhotoDescriptions", request);
-    // 順序：登入 → App Check（Turnstile，框架已先驗）→ 每小時保險絲 → 每日次數 → AI
-    const user = (0, auth_quota_1.requireGoogleUser)(request);
-    const photoDataUri = request.data?.photoDataUri;
-    if (typeof photoDataUri !== "string" ||
-        photoDataUri.length > MAX_PHOTO_DATA_URI_LENGTH ||
-        !PHOTO_DATA_URI_PATTERN.test(photoDataUri)) {
-        throw new https_1.HttpsError("invalid-argument", "照片格式不正確或檔案過大，請改用 JPG / PNG / WebP 照片。");
-    }
-    const { teachingArea, meetingTopic, communityMembers, meetingDate } = cleanMeetingData(request.data);
-    const input = { teachingArea, meetingTopic, communityMembers, meetingDate, photoDataUri };
-    if (!(await withinCallableLimit("generatePhotoDescriptions", request))) {
-        throw new https_1.HttpsError("resource-exhausted", RATE_LIMIT_MESSAGE);
-    }
-    const quota = await (0, auth_quota_1.consumeDailyQuota)('photo', user.uid);
-    if (!quota.ok) {
-        await notifyAdminAll({
-            status: 'warning',
-            title: '⛔ 照片描述今日上限已用完被擋',
-            appName: '領域共備GO',
-            fields: [
-                ...userFields(user, `0 / ${auth_quota_1.DAILY_LIMITS.photo} 張`),
-                { icon: '📝', label: '說明', value: `${user.email} 今日照片描述已達上限` },
-            ],
-        });
-        throw new https_1.HttpsError("resource-exhausted", (0, auth_quota_1.dailyExhaustedMessage)('photo'));
-    }
-    const startedAt = Date.now();
-    try {
+/** 單例定義照片描述 prompt，避免同實例熱重用時重複註冊印出無害的 Overwriting 錯誤日誌 */
+function getPhotoDescriptionPrompt() {
+    if (!_photoPrompt) {
         const ai = getAiInstance();
-        const prompt = ai.definePrompt({
+        _photoPrompt = ai.definePrompt({
             name: 'generatePhotoDescriptionsPrompt',
             input: {
                 schema: genkit_1.z.object({
@@ -339,6 +316,93 @@ exports.generatePhotoDescriptions = (0, https_1.onCall)({
 
 {{media url=photoDataUri}}`,
         });
+    }
+    return _photoPrompt;
+}
+/** 單例定義會議摘要 prompt，避免重複註冊印出 Overwriting 錯誤日誌 */
+function getMeetingSummaryPrompt() {
+    if (!_summaryPrompt) {
+        const ai = getAiInstance();
+        _summaryPrompt = ai.definePrompt({
+            name: 'generateMeetingSummaryPrompt',
+            input: {
+                schema: genkit_1.z.object({
+                    meetingType: genkit_1.z.string(),
+                    teachingArea: genkit_1.z.string(),
+                    meetingTopic: genkit_1.z.string(),
+                    meetingDate: genkit_1.z.string(),
+                    communityMembers: genkit_1.z.string(),
+                    photoDescriptions: genkit_1.z.array(genkit_1.z.string()),
+                    typeSpecificGuidance: genkit_1.z.string(),
+                }),
+            },
+            output: {
+                schema: genkit_1.z.object({
+                    summary: genkit_1.z.string(),
+                }),
+            },
+            prompt: `你是專業的教育行政與教學研究助手，你的任務是基於老師提供的資訊和一系列的照片觀察記錄，撰寫一份極具專業水準的「{{{meetingType}}}」正式報告。
+        
+        **寫作要求：**
+        1. **字數要求**：請產出約 **600 至 1000 個繁體中文字**。內容應詳實、全面且具備深度，避免空洞的套話。
+        2. **專業語氣**：使用正式的教育學術語彙（台灣用語）。
+        3. **深度整合**：請將照片描述中的具體細節（如具體教具、師生互動行為）有機地織入總結內容中。
+        4. **場景導向**：{{{typeSpecificGuidance}}}
+
+        **報告背景資訊：**
+        - 會議類型：{{{meetingType}}}
+        - 教學領域：{{{teachingArea}}}
+        - 會議主題：{{{meetingTopic}}}
+        - 會議日期：{{{meetingDate}}}
+        - 與會成員：{{{communityMembers}}}
+        - 觀察細節 (照片描述)：
+        {{#each photoDescriptions}}
+          - {{this}}
+        {{/each}}
+
+        請直接開始撰寫這份內容詳盡、排版分明（可使用條列式輔助說明）的會議總結記錄。`,
+        });
+    }
+    return _summaryPrompt;
+}
+// ------------------------------------
+// 1. 生成照片描述 (generatePhotoDescriptions)
+// ------------------------------------
+exports.generatePhotoDescriptions = (0, https_1.onCall)({
+    ...CALLABLE_BASE,
+    secrets: [geminiApiKey, ...NOTIFY_SECRETS],
+    timeoutSeconds: 120,
+}, async (request) => {
+    logMissingAppCheck("generatePhotoDescriptions", request);
+    // 順序：登入 → App Check（Turnstile，框架已先驗）→ 每小時保險絲 → 每日次數 → AI
+    const user = (0, auth_quota_1.requireGoogleUser)(request);
+    const photoDataUri = request.data?.photoDataUri;
+    if (typeof photoDataUri !== "string" ||
+        photoDataUri.length > MAX_PHOTO_DATA_URI_LENGTH ||
+        !PHOTO_DATA_URI_PATTERN.test(photoDataUri)) {
+        throw new https_1.HttpsError("invalid-argument", "照片格式不正確或檔案過大，請改用 JPG / PNG / WebP 照片。");
+    }
+    const { teachingArea, meetingTopic, communityMembers, meetingDate } = cleanMeetingData(request.data);
+    const input = { teachingArea, meetingTopic, communityMembers, meetingDate, photoDataUri };
+    if (!(await withinCallableLimit("generatePhotoDescriptions", request))) {
+        throw new https_1.HttpsError("resource-exhausted", RATE_LIMIT_MESSAGE);
+    }
+    const quota = await (0, auth_quota_1.consumeDailyQuota)('photo', user.uid);
+    if (!quota.ok) {
+        await notifyAdminAll({
+            status: 'warning',
+            title: '⛔ 照片描述今日上限已用完被擋',
+            appName: '領域共備GO',
+            fields: [
+                ...userFields(user, `0 / ${auth_quota_1.DAILY_LIMITS.photo} 張`),
+                { icon: '📝', label: '說明', value: `${user.email} 今日照片描述已達上限` },
+            ],
+        });
+        throw new https_1.HttpsError("resource-exhausted", (0, auth_quota_1.dailyExhaustedMessage)('photo'));
+    }
+    const startedAt = Date.now();
+    try {
+        const prompt = getPhotoDescriptionPrompt();
         const { output } = await prompt(input);
         const elapsedMs = Date.now() - startedAt;
         if (!output || !output.photoDescription) {
@@ -437,7 +501,6 @@ exports.generateMeetingSummary = (0, https_1.onCall)({
     const photoCount = input.photoDescriptions.length;
     // 不另發「開始」通知：摘要約 10 秒就有結果，成功／失敗通知已含同樣資訊
     try {
-        const ai = getAiInstance();
         const { meetingType } = input;
         // 根據會議類型調整提示導向
         let typeSpecificPrompt = "";
@@ -460,45 +523,8 @@ exports.generateMeetingSummary = (0, https_1.onCall)({
             default:
                 typeSpecificPrompt = "請全面且深入地總結會議要點、討論亮點、達成共識以及未來決策事項。";
         }
-        const prompt = ai.definePrompt({
-            name: 'generateMeetingSummaryPrompt',
-            input: {
-                schema: genkit_1.z.object({
-                    meetingType: genkit_1.z.string(),
-                    teachingArea: genkit_1.z.string(),
-                    meetingTopic: genkit_1.z.string(),
-                    meetingDate: genkit_1.z.string(),
-                    communityMembers: genkit_1.z.string(),
-                    photoDescriptions: genkit_1.z.array(genkit_1.z.string()),
-                }),
-            },
-            output: {
-                schema: genkit_1.z.object({
-                    summary: genkit_1.z.string(),
-                }),
-            },
-            prompt: `你是專業的教育行政與教學研究助手，你的任務是基於老師提供的資訊和一系列的照片觀察記錄，撰寫一份極具專業水準的「{{{meetingType}}}」正式報告。
-        
-        **寫作要求：**
-        1. **字數要求**：請產出約 **600 至 1000 個繁體中文字**。內容應詳實、全面且具備深度，避免空洞的套話。
-        2. **專業語氣**：使用正式的教育學術語彙（台灣用語）。
-        3. **深度整合**：請將照片描述中的具體細節（如具體教具、師生互動行為）有機地織入總結內容中。
-        4. **場景導向**：${typeSpecificPrompt}
-
-        **報告背景資訊：**
-        - 會議類型：{{{meetingType}}}
-        - 教學領域：{{{teachingArea}}}
-        - 會議主題：{{{meetingTopic}}}
-        - 會議日期：{{{meetingDate}}}
-        - 與會成員：{{{communityMembers}}}
-        - 觀察細節 (照片描述)：
-        {{#each photoDescriptions}}
-          - {{this}}
-        {{/each}}
-
-        請直接開始撰寫這份內容詳盡、排版分明（可使用條列式輔助說明）的會議總結記錄。`,
-        });
-        const { output } = await prompt(input);
+        const prompt = getMeetingSummaryPrompt();
+        const { output } = await prompt({ ...input, typeSpecificGuidance: typeSpecificPrompt });
         const elapsedMs = Date.now() - startedAt;
         const elapsedSec = (elapsedMs / 1000).toFixed(1);
         if (!output || !output.summary) {
@@ -551,11 +577,10 @@ exports.generateMeetingSummary = (0, https_1.onCall)({
     }
 });
 // ------------------------------------
-// 3. 前端匯出/列印的 LINE 通知中繼 (notifyExport)
+// 3. 前端匯出/列印紀錄端點 (notifyExport)
 // ------------------------------------
-// 前端按「匯出 Word」或「列印 PDF」時呼叫這個 function，後端推 LINE 給管理員。
-// 為什麼不直接從前端打 LINE API：Channel Access Token 不能進前端 bundle (會 leak)。
-// 設計：fire-and-forget，前端不需要等回應、收 ack 就好。
+// 2026-12-26 起匯出 Word／PDF 已改納入每日 07:30 匿名摘要統計，
+// 保留此函式供既有前端版本呼叫相容、於後端日誌留底，不再逐筆推播即時聊天室洗版。
 exports.notifyExport = (0, https_1.onCall)({
     ...CALLABLE_BASE,
     secrets: NOTIFY_SECRETS,
@@ -566,27 +591,10 @@ exports.notifyExport = (0, https_1.onCall)({
         return { ok: true, throttled: true };
     const data = request.data || {};
     const exportType = data.exportType === 'pdf' ? 'pdf' : 'word';
-    // 兩種匯出的卡片差異
-    const cardConfig = exportType === 'word'
-        ? {
-            status: 'success',
-            title: 'Word 匯出完成',
-            icon: '📝',
-        }
-        : {
-            status: 'started', // PDF 是觸發列印對話框，不一定會儲存
-            title: '列印對話框已開啟',
-            icon: '🖨️',
-        };
-    notifyAdminAll({
-        status: cardConfig.status,
-        title: `${cardConfig.icon} ${cardConfig.title}`,
-        appName: '領域共備GO',
-        fields: [
-            ...(0, notify_line_1.meetingFields)(cleanMeetingData(data)),
-            { icon: '🎯', label: '動作', value: exportType === 'word' ? 'Word 檔已下載' : '列印 / 儲存為 PDF' },
-        ],
+    logger.info('[export] 匯出事件已留底（彙整於每日摘要）', {
+        exportType,
+        teachingArea: clampText(data.teachingArea, 40) || undefined,
     });
-    return { ok: true };
+    return { ok: true, mode: 'digest-only' };
 });
 //# sourceMappingURL=index.js.map
