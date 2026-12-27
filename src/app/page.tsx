@@ -153,7 +153,7 @@ const fireMassiveConfetti = () => {
    Editorial layout primitives
    ========================================================================== */
 
-const EditorialHeader = ({ onOpenBoba }: { onOpenBoba: () => void }) => {
+const EditorialHeader = () => {
   const [today, setToday] = useState('');
   useEffect(() => {
     const d = new Date();
@@ -183,17 +183,6 @@ const EditorialHeader = ({ onOpenBoba }: { onOpenBoba: () => void }) => {
           <span>A NOTEBOOK FOR</span>
           <strong>共備 · 觀課 · 議課 · 講座 · 會議紀錄</strong>
           <span>BUILT WITH GEMINI</span>
-        </div>
-        <div className="dmg-masthead__support no-print">
-          <span className="dmg-masthead__support-hint">
-            每天每個帳號免費 3 次共用 AI 額度 · 喜歡這份工具歡迎補血
-          </span>
-          <BobaPillButton
-            onClick={onOpenBoba}
-            label="請阿凱老師喝珍奶"
-            size="sm"
-            variant="soft"
-          />
         </div>
       </div>
     </header>
@@ -368,12 +357,40 @@ export default function Home() {
   const [isExportingWord, setIsExportingWord] = useState(false);
   // 請阿凱老師喝珍奶說明彈窗（一律先開說明窗，絕不自動彈出）
   const [bobaDialogOpen, setBobaDialogOpen] = useState(false);
-  const [bobaSource, setBobaSource] = useState<BobaSource>('boba-quota');
+  const [bobaSource, setBobaSource] = useState<BobaSource>('boba-float');
+  // 畫面內已有其他珍奶入口可見時，自動隱藏右下角浮動鈕，確保同屏最多只出現 1 處不煩躁
+  const [inlineBobaVisible, setInlineBobaVisible] = useState(false);
+  const summaryBobaRef = useRef<HTMLDivElement>(null);
+  const footerBobaRef = useRef<HTMLDivElement>(null);
 
   const openBobaDialog = useCallback((source: BobaSource) => {
     setBobaSource(source);
     setBobaDialogOpen(true);
   }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('IntersectionObserver' in window)) return;
+    const targets = [summaryBobaRef.current, footerBobaRef.current].filter(
+      (el): el is HTMLDivElement => Boolean(el)
+    );
+    if (!targets.length) {
+      setInlineBobaVisible(false);
+      return;
+    }
+    const visibleSet = new Set<Element>();
+    const io = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) visibleSet.add(entry.target);
+          else visibleSet.delete(entry.target);
+        }
+        setInlineBobaVisible(visibleSet.size > 0);
+      },
+      { threshold: 0.1 }
+    );
+    targets.forEach((el) => io.observe(el));
+    return () => io.disconnect();
+  }, [summary]);
 
   useEffect(() => {
     setStatsEnabledState(isStatsEnabled());
@@ -1568,7 +1585,7 @@ export default function Home() {
   return (
     <TooltipProvider>
       <div className="dmg-shell" id="report-content">
-        <EditorialHeader onOpenBoba={() => openBobaDialog('boba-masthead')} />
+        <EditorialHeader />
 
         <Form {...form}>
           <main className="dmg-main">
@@ -1602,12 +1619,6 @@ export default function Home() {
                   )}
                 </div>
                 <div className="dmg-login__action">
-                  <BobaPillButton
-                    onClick={() => openBobaDialog('boba-quota')}
-                    label="好用嗎？請喝珍奶"
-                    size="md"
-                    variant="warm"
-                  />
                   {user ? (
                     <button type="button" className="dmg-btn dmg-btn--ghost" onClick={() => signOutGoogle()}>
                       <LogOut size={17} /> <span>登出</span>
@@ -2044,12 +2055,14 @@ export default function Home() {
                         共 {summary.replace(/\s+/g, '').length} 字 · 修改後匯出 Word／PDF 會直接套用
                       </span>
                       <div className="dmg-summary-toolbar__actions">
-                        <BobaPillButton
-                          onClick={() => openBobaDialog('boba-summary')}
-                          label="省下時間了嗎？請喝珍奶"
-                          size="sm"
-                          variant="warm"
-                        />
+                        <div ref={summaryBobaRef}>
+                          <BobaPillButton
+                            onClick={() => openBobaDialog('boba-summary')}
+                            label="省下時間了嗎？請喝珍奶"
+                            size="sm"
+                            variant="warm"
+                          />
+                        </div>
                         <button
                           type="button"
                           className="dmg-btn dmg-btn--ghost dmg-btn--sm"
@@ -2150,7 +2163,9 @@ export default function Home() {
             </form>
 
             <footer className="dmg-foot no-print">
-              <BobaFooterNote onClick={() => openBobaDialog('boba-footer')} />
+              <div ref={footerBobaRef}>
+                <BobaFooterNote onClick={() => openBobaDialog('boba-footer')} />
+              </div>
               <div className="dmg-foot__rule" />
               <div className="dmg-foot__privacy">
                 <label className="dmg-foot__toggle">
@@ -2185,12 +2200,21 @@ export default function Home() {
         </Form>
       </div>
 
-      {/* Floating Button：右下角僅保留可愛請喝珍奶鈕，畫面乾淨不擋字 */}
-      <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-3 no-print">
+      {/* Floating Button：右下角僅保留可愛請喝珍奶鈕；畫面已有摘要區或頁尾珍奶入口時自動淡出，同屏絕不重複 */}
+      <div
+        className={cn(
+          'fixed bottom-6 right-6 z-40 flex flex-col items-end gap-3 no-print transition-all duration-300',
+          inlineBobaVisible && 'opacity-0 pointer-events-none translate-y-2'
+        )}
+        aria-hidden={inlineBobaVisible || undefined}
+      >
         <TooltipProvider delayDuration={100}>
           <Tooltip>
             <TooltipTrigger asChild>
-              <BobaFloatButton onClick={() => openBobaDialog('boba-float')} />
+              <BobaFloatButton
+                tabIndex={inlineBobaVisible ? -1 : 0}
+                onClick={() => openBobaDialog('boba-float')}
+              />
             </TooltipTrigger>
             <TooltipContent side="left" className="md:hidden"><p>請阿凱老師喝杯珍奶</p></TooltipContent>
           </Tooltip>
