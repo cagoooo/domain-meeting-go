@@ -294,7 +294,7 @@ export function BobaPillButton({
         variant === 'warm'
           ? 'bg-gradient-to-b from-[#FCF0C4] via-[#F7DF9E] to-[#F1C597] shadow-[0_3px_0_rgba(74,31,36,0.78)] hover:shadow-[0_4px_0_rgba(74,31,36,0.88)]'
           : 'bg-[#FBF3E4] hover:bg-[#F8E7C2] shadow-[0_2px_0_rgba(74,31,36,0.45)]',
-        size === 'sm' ? 'px-3 py-1.5 text-[13px]' : 'px-4 py-2 text-[13.5px] min-h-[42px]',
+        size === 'sm' ? 'px-3.5 py-1.5 text-[0.88rem]' : 'px-4 py-2 text-[0.94rem] min-h-[44px]',
         className
       )}
     >
@@ -335,10 +335,10 @@ export function BobaFooterNote({
           <BobaCupIcon size={36} withHeart />
         </div>
         <div>
-          <div className="font-serif text-[15.5px] font-bold text-[#4A1F24] text-balance">
+          <div className="font-serif text-[1.06rem] font-bold text-[#4A1F24] text-balance">
             幫你省下寫會議紀錄的時間了嗎？
           </div>
-          <p className="mt-0.5 text-[13px] text-[#564137] leading-relaxed">
+          <p className="mt-1 text-[0.9rem] text-[#564137] leading-relaxed">
             工具永久免費，每天每個帳號 3 次共用 AI 額度由阿凱老師自費維持，喜歡的話歡迎請喝杯珍奶補血～
           </p>
         </div>
@@ -386,7 +386,7 @@ export const BobaFloatButton = React.forwardRef<
       <span className="inline-flex items-center justify-center transition-transform duration-200 group-hover:-rotate-12 group-hover:scale-110">
         <BobaCupIcon size={30} />
       </span>
-      <span className="hidden md:inline text-sm font-extrabold tracking-wide whitespace-nowrap">
+      <span className="hidden md:inline text-[0.94rem] font-extrabold tracking-wide whitespace-nowrap">
         請阿凱老師喝珍奶
       </span>
     </button>

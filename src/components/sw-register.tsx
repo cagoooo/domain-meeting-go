@@ -193,7 +193,7 @@ export function ServiceWorkerRegister() {
     <>
       {/* === 1. 永遠可見的版本徽章（左下角） === */}
       <div className="fixed bottom-4 left-4 z-[150] no-print">
-        <div className="flex items-center gap-2 px-3 py-2 rounded-full bg-slate-900/85 border border-white/10 shadow-lg backdrop-blur-md text-xs">
+        <div className="flex items-center gap-2 px-3.5 py-2 rounded-full bg-slate-900/85 border border-white/10 shadow-lg backdrop-blur-md text-[0.84rem]">
           <span className="font-mono text-slate-300">
             v<span className="font-bold text-white">{currentVersion ?? '--'}</span>
           </span>

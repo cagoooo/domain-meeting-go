@@ -1572,52 +1572,83 @@ export default function Home() {
 
         <Form {...form}>
           <main className="dmg-main">
-            {/* Google 登入：AI 功能必須登入，每個帳號每天 3 份會議摘要 */}
-            <section ref={loginPanelRef} className={cn('dmg-login', user && 'is-in')} aria-live="polite">
-              <div className="dmg-login__icon"><ShieldCheck size={22} /></div>
-              <div className="dmg-login__body">
-                {authLoading ? (
-                  <>
-                    <div className="dmg-login__title">確認登入狀態中…</div>
-                    <div className="dmg-login__sub">請稍候</div>
-                  </>
-                ) : user ? (
-                  <>
-                    <div className="dmg-login__title">已登入：{user.displayName || user.email}</div>
-                    <div className="dmg-login__sub">
-                      {summaryRemaining === null
-                        ? `每個帳號每天可免費使用阿凱老師共用額度產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
-                        : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份免費共用 AI 會議摘要（台北時間午夜重新計算）`}
-                      {photoRemaining !== null && photoRemaining <= 8 && `・照片描述今日還可 ${photoRemaining} 張`}
-                      {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>次數不夠用？改用 Gemini 技能</a>
-                    </div>
-                  </>
-                ) : (
-                  <>
-                    <div className="dmg-login__title">請先用 Google 帳號登入，才能使用 AI 功能</div>
-                    <div className="dmg-login__sub">登入後每個帳號每天可免費使用阿凱老師自費共用額度產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。</div>
-                  </>
-                )}
-              </div>
-              <div className="dmg-login__action">
-                <BobaPillButton
-                  onClick={() => openBobaDialog('boba-quota')}
-                  label="好用嗎？請喝珍奶"
-                  size="md"
-                  variant="warm"
-                />
-                {user ? (
-                  <button type="button" className="dmg-btn dmg-btn--ghost" onClick={() => signOutGoogle()}>
-                    <LogOut size={16} /> <span>登出</span>
-                  </button>
-                ) : (
-                  <button type="button" className="dmg-btn dmg-btn--ink" onClick={handleSignIn} disabled={authLoading || isSigningIn}>
-                    {isSigningIn ? <Loader2 size={16} className="animate-spin" /> : <LogIn size={16} />}
-                    <span>{isSigningIn ? '登入中…' : '用 Google 帳號登入'}</span>
-                  </button>
-                )}
-              </div>
-            </section>
+            {/* 頂部雙欄工具列（電腦寬螢幕並排呈現：左 Google 登入額度、右免登入快速體驗） */}
+            <div className="dmg-top-strip">
+              {/* Google 登入：AI 功能必須登入，每個帳號每天 3 份會議摘要 */}
+              <section ref={loginPanelRef} className={cn('dmg-login', user && 'is-in')} aria-live="polite">
+                <div className="dmg-login__icon"><ShieldCheck size={24} /></div>
+                <div className="dmg-login__body">
+                  {authLoading ? (
+                    <>
+                      <div className="dmg-login__title">確認登入狀態中…</div>
+                      <div className="dmg-login__sub">請稍候</div>
+                    </>
+                  ) : user ? (
+                    <>
+                      <div className="dmg-login__title">已登入：{user.displayName || user.email}</div>
+                      <div className="dmg-login__sub">
+                        {summaryRemaining === null
+                          ? `每個帳號每天可免費使用阿凱老師共用額度產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
+                          : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份免費共用 AI 會議摘要（台北時間午夜重新計算）`}
+                        {photoRemaining !== null && photoRemaining <= 8 && `・照片描述今日還可 ${photoRemaining} 張`}
+                        {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>次數不夠用？改用 Gemini 技能</a>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <div className="dmg-login__title">請先用 Google 帳號登入，才能使用 AI 功能</div>
+                      <div className="dmg-login__sub">登入後每個帳號每天可免費使用阿凱老師自費共用額度產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。</div>
+                    </>
+                  )}
+                </div>
+                <div className="dmg-login__action">
+                  <BobaPillButton
+                    onClick={() => openBobaDialog('boba-quota')}
+                    label="好用嗎？請喝珍奶"
+                    size="md"
+                    variant="warm"
+                  />
+                  {user ? (
+                    <button type="button" className="dmg-btn dmg-btn--ghost" onClick={() => signOutGoogle()}>
+                      <LogOut size={17} /> <span>登出</span>
+                    </button>
+                  ) : (
+                    <button type="button" className="dmg-btn dmg-btn--ink" onClick={handleSignIn} disabled={authLoading || isSigningIn}>
+                      {isSigningIn ? <Loader2 size={17} className="animate-spin" /> : <LogIn size={17} />}
+                      <span>{isSigningIn ? '登入中…' : '用 Google 帳號登入'}</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+
+              {/* 免登入快速試玩範例條：手邊沒有照片也能 3 秒看期刊版型並試匯出 Word／PDF */}
+              <section className={cn('dmg-demo-bar no-print', isSampleMode && 'is-active')}>
+                <div className="dmg-demo-bar__text">
+                  {isSampleMode ? (
+                    <>
+                      <strong>✨ 目前為示範會議模式</strong>
+                      <span>可以直接微調照片描述或會議摘要，並試試匯出 Word／PDF 效果（不耗用每日額度）</span>
+                    </>
+                  ) : (
+                    <>
+                      <strong>手邊還沒有會議照片？</strong>
+                      <span>免登入、不扣額度，一鍵載入範例看看期刊版摘要與 Word／PDF 匯出成品</span>
+                    </>
+                  )}
+                </div>
+                <div className="dmg-demo-bar__actions">
+                  {isSampleMode ? (
+                    <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleClearSample}>
+                      <RotateCcw size={16} /> <span>清空範例，改填自己的會議</span>
+                    </button>
+                  ) : (
+                    <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleLoadSample}>
+                      <Sparkles size={16} /> <span>一鍵體驗範例會議</span>
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
 
             {/* 本機自動暫存草稿還原提示條（僅存老師瀏覽器，不傳後端） */}
             {draftRestored && !isSampleMode && (
@@ -1628,39 +1659,11 @@ export default function Home() {
                 </div>
                 <div className="dmg-draft-bar__actions">
                   <button type="button" className="dmg-btn dmg-btn--ghost dmg-btn--sm" onClick={handleClearDraft}>
-                    <Trash2 size={14} /> <span>清除草稿</span>
+                    <Trash2 size={15} /> <span>清除草稿</span>
                   </button>
                 </div>
               </section>
             )}
-
-            {/* 免登入快速試玩範例條：手邊沒有照片也能 3 秒看期刊版型並試匯出 Word／PDF */}
-            <section className={cn('dmg-demo-bar no-print', isSampleMode && 'is-active')}>
-              <div className="dmg-demo-bar__text">
-                {isSampleMode ? (
-                  <>
-                    <strong>✨ 目前為示範會議模式</strong>
-                    <span>可以直接微調照片描述或會議摘要，並試試匯出 Word／PDF 效果（不耗用每日額度）</span>
-                  </>
-                ) : (
-                  <>
-                    <strong>手邊還沒有會議照片？</strong>
-                    <span>免登入、不扣額度，一鍵載入範例看看期刊版摘要與 Word／PDF 匯出成品</span>
-                  </>
-                )}
-              </div>
-              <div className="dmg-demo-bar__actions">
-                {isSampleMode ? (
-                  <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleClearSample}>
-                    <RotateCcw size={15} /> <span>清空範例，改填自己的會議</span>
-                  </button>
-                ) : (
-                  <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleLoadSample}>
-                    <Sparkles size={15} /> <span>一鍵體驗範例會議</span>
-                  </button>
-                )}
-              </div>
-            </section>
 
             {/* 今日次數用完：改用 Gemini 技能（用自己的 Gemini 額度，匯出格式和本站一模一樣） */}
             {user && (dailyQuotaOut || summaryRemaining === 0) && (
@@ -1689,6 +1692,8 @@ export default function Home() {
             )}
 
             <form className="contents" onSubmit={(e) => e.preventDefault()}>
+              {/* 桌機寬螢幕左右雙欄工作台：左 Step 1 會議資訊、右 Step 2 上傳照片 */}
+              <div className="dmg-work-grid">
               {/* Step 1 — 會議資訊 */}
               <StepCard
                 index={1}
@@ -1941,8 +1946,8 @@ export default function Home() {
                           </div>
                           <div className="dmg-photo__caption">
                             <div className="dmg-photo__caplabel">
-                              <span>{isFailed ? '⚠ 處理異常' : '觀察 · OBSERVATION'}</span>
-                              {!photo.isGenerating && <span className="dmg-photo__edithint">可直接點擊微調</span>}
+                              <span>{isFailed ? '⚠ 處理異常' : '觀察描述'}</span>
+                              {!photo.isGenerating && <span className="dmg-photo__edithint">點擊可微調</span>}
                             </div>
                             {photo.isGenerating ? (
                               <p className="dmg-photo__captext">AI 正在仔細觀察教學互動…</p>
@@ -1983,6 +1988,7 @@ export default function Home() {
                   </div>
                 </div>
               </StepCard>
+              </div>
 
               {/* Step 3 — 產生會議摘要 */}
               <StepCard
