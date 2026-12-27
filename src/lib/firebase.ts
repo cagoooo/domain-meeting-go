@@ -1,7 +1,7 @@
-import { initializeApp, getApps, getApp } from "firebase/app";
+import { initializeApp, getApps, type FirebaseApp } from "firebase/app";
 import { initializeAppCheck, CustomProvider } from "firebase/app-check";
 import { getFunctions } from "firebase/functions";
-import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, type User } from "firebase/auth";
+import { getAuth, GoogleAuthProvider, signInWithPopup, signOut, updateCurrentUser, type User } from "firebase/auth";
 import { getTurnstileToken } from "./turnstile";
 
 // 使用使用者嚴格規定的佔位符機制 (Placeholder)
@@ -15,8 +15,16 @@ const firebaseConfig = {
 };
 
 const REGION = "asia-east1";
+const APP_NAME = "domain-meeting-go";
+const LEGACY_MIGRATION_KEY = "dmg.authMigratedV1";
 
-const app = !getApps().length ? initializeApp(firebaseConfig) : getApp();
+// 使用具名 Firebase App，避免與同網域（cagoooo.github.io）共用 teacher-c571b 的其他工具互相登出
+function getOrInitApp(): FirebaseApp {
+  const existing = getApps().find((a) => a.name === APP_NAME);
+  return existing ?? initializeApp(firebaseConfig, APP_NAME);
+}
+
+const app = getOrInitApp();
 
 // App Check：先過 Cloudflare Turnstile，再用 Turnstile token 向後端換 App Check token。
 // 之後 httpsCallable 會自動在每個請求帶上 App Check token，後端 enforceAppCheck 擋掉腳本。
@@ -47,6 +55,38 @@ export const functions = getFunctions(app, REGION);
 
 // Google 登入：AI 功能必須登入（後端驗 ID Token，httpsCallable 會自動帶上）
 export const auth = getAuth(app);
+
+/**
+ * 一次性無痛搬家：v0.8.x 以前用 [DEFAULT] 登入的老師，升級到具名 app 後自動複製既有 Google 登入狀態
+ * （只複製、不登出舊的，不影響同網域其他工具）。
+ */
+export async function migrateLegacySharedAuth(): Promise<void> {
+  if (typeof window === "undefined") return;
+  try {
+    if (window.localStorage.getItem(LEGACY_MIGRATION_KEY)) return;
+  } catch {
+    return;
+  }
+  try {
+    await auth.authStateReady();
+    if (!auth.currentUser) {
+      const legacyApp = getApps().find((a) => a.name === "[DEFAULT]") ?? initializeApp(firebaseConfig);
+      const legacyAuth = getAuth(legacyApp);
+      await legacyAuth.authStateReady();
+      if (legacyAuth.currentUser && !legacyAuth.currentUser.isAnonymous) {
+        await updateCurrentUser(auth, legacyAuth.currentUser);
+      }
+    }
+  } catch {
+    /* 搬家失敗不阻塞登入流程，老師手動按登入即可 */
+  } finally {
+    try {
+      window.localStorage.setItem(LEGACY_MIGRATION_KEY, String(Date.now()));
+    } catch {
+      /* ignore */
+    }
+  }
+}
 
 /** 和頁首 App 內建瀏覽器防護同一條判斷式 */
 export const isInAppBrowser = () =>

@@ -1,7 +1,7 @@
 
 'use client';
 
-import type { ChangeEvent, ReactNode } from 'react';
+import type { ChangeEvent, DragEvent, ReactNode } from 'react';
 import React, { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useForm } from 'react-hook-form';
@@ -28,16 +28,35 @@ import {
   LogOut,
   ShieldCheck,
   Wand2,
+  Pencil,
+  Eye,
+  RotateCcw,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import NextImage from 'next/image';
-import { functions, auth, signInWithGoogle, signOutGoogle } from '@/lib/firebase';
+import { functions, auth, signInWithGoogle, signOutGoogle, migrateLegacySharedAuth } from '@/lib/firebase';
 import { httpsCallable } from 'firebase/functions';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { Toaster } from '@/components/ui/toaster';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { useToast } from '@/hooks/use-toast';
 import confetti from 'canvas-confetti';
+import {
+  startUsageStats,
+  trackStat,
+  trackStatFail,
+  trackScriptError,
+  classifyCallableError,
+  isStatsEnabled,
+  setStatsEnabled,
+} from '@/lib/usage-stats';
+import { buildSampleMeetingPack } from '@/lib/sample-meeting';
+import {
+  BobaSupportDialog,
+  BobaPillButton,
+  BobaFooterNote,
+  BobaFloatButton,
+  type BobaSource,
+} from '@/components/BobaSupport';
 
 // 匯出套件
 import {
@@ -73,12 +92,22 @@ const formSchema = z.object({
 
 type Photo = {
   id: string;
-  file: File;
+  file?: File;
   previewUrl: string;
   description: string;
   isGenerating: boolean;
   dataUrl?: string;
+  width?: number;
+  height?: number;
+  isSample?: boolean;
 };
+
+/** 依原圖長寬比等比縮放進 Word 欄位框線，避免手機直拍照片被壓扁變形 */
+function fitBox(w: number, h: number, maxW = 280, maxH = 180) {
+  if (!w || !h) return { width: maxW, height: maxH };
+  const scale = Math.min(maxW / w, maxH / h);
+  return { width: Math.round(w * scale), height: Math.round(h * scale) };
+}
 
 const fireMassiveConfetti = () => {
   const colors = ['#a855f7', '#ec4899', '#3b82f6', '#10b981', '#f59e0b', '#ef4444', '#06b6d4'];
@@ -105,7 +134,7 @@ const fireMassiveConfetti = () => {
    Editorial layout primitives
    ========================================================================== */
 
-const EditorialHeader = () => {
+const EditorialHeader = ({ onOpenBoba }: { onOpenBoba: () => void }) => {
   const [today, setToday] = useState('');
   useEffect(() => {
     const d = new Date();
@@ -135,6 +164,17 @@ const EditorialHeader = () => {
           <span>A NOTEBOOK FOR</span>
           <strong>共備 · 觀課 · 議課 · 講座 · 會議紀錄</strong>
           <span>BUILT WITH GEMINI</span>
+        </div>
+        <div className="dmg-masthead__support no-print">
+          <span className="dmg-masthead__support-hint">
+            每天每個帳號免費 3 次共用 AI 額度 · 喜歡這份工具歡迎補血
+          </span>
+          <BobaPillButton
+            onClick={onOpenBoba}
+            label="請阿凱老師喝珍奶"
+            size="sm"
+            variant="soft"
+          />
         </div>
       </div>
     </header>
@@ -296,28 +336,58 @@ export default function Home() {
   // 今日次數（摘要或照片）用完 → 顯示「改用 Gemini 技能」提醒卡
   const [dailyQuotaOut, setDailyQuotaOut] = useState(false);
   const skillCardRef = useRef<HTMLElement>(null);
+  // 拖曳上傳懸停、範例體驗模式、摘要手動微調、匿名統計開關
+  const [isDragging, setIsDragging] = useState(false);
+  const [isSampleMode, setIsSampleMode] = useState(false);
+  const [isEditingSummary, setIsEditingSummary] = useState(false);
+  const [statsEnabled, setStatsEnabledState] = useState(true);
+  // 請阿凱老師喝珍奶說明彈窗（一律先開說明窗，絕不自動彈出）
+  const [bobaDialogOpen, setBobaDialogOpen] = useState(false);
+  const [bobaSource, setBobaSource] = useState<BobaSource>('boba-quota');
+
+  const openBobaDialog = useCallback((source: BobaSource) => {
+    setBobaSource(source);
+    setBobaDialogOpen(true);
+  }, []);
 
   useEffect(() => {
-    return onAuthStateChanged(auth, (u) => {
-      if (u?.isAnonymous) {
-        // 匿名身分不能用 AI，清掉殘留
-        signOutGoogle().catch(() => { /* ignore */ });
-        setUser(null);
-      } else {
-        setUser(u);
-      }
-      setSummaryRemaining(null);
-      setPhotoRemaining(null);
-      setAuthLoading(false);
+    setStatsEnabledState(isStatsEnabled());
+    return startUsageStats();
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    let unsubscribe = () => {};
+    void migrateLegacySharedAuth().finally(() => {
+      if (!active) return;
+      unsubscribe = onAuthStateChanged(auth, (u) => {
+        if (u?.isAnonymous) {
+          // 匿名身分不能用 AI，清掉殘留
+          signOutGoogle().catch(() => { /* ignore */ });
+          setUser(null);
+        } else {
+          setUser(u);
+        }
+        setSummaryRemaining(null);
+        setPhotoRemaining(null);
+        setAuthLoading(false);
+      });
     });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, []);
 
   const handleSignIn = useCallback(async () => {
+    trackStat('loginClick');
     setIsSigningIn(true);
     try {
-      await signInWithGoogle();
+      const signedUser = await signInWithGoogle();
+      if (signedUser) trackStat('loginOk');
     } catch (e) {
       const code = (e as { code?: string })?.code;
+      trackStatFail('loginFail', classifyCallableError(e), false);
       toast({
         title: '登入失敗',
         description: code === 'auth/popup-blocked' ? '瀏覽器擋下了登入視窗，請允許彈出視窗後再按一次。' : '請稍後再試一次。',
@@ -398,6 +468,7 @@ export default function Home() {
       const stack = event.error instanceof Error ? event.error.stack : undefined;
       const location = event.filename ? ` @ ${event.filename}:${event.lineno}:${event.colno}` : '';
       const detail = `${event.message || 'Unknown window error'}${location}${stack ? `\n${stack.slice(0, 500)}` : ''}`;
+      trackScriptError(event.error instanceof Error ? event.error.name : 'Error', event.lineno || 0);
       reportRuntimeError('window-error', detail);
     };
 
@@ -407,6 +478,7 @@ export default function Home() {
         reason instanceof Error
           ? `${reason.message}${reason.stack ? `\n${reason.stack.slice(0, 500)}` : ''}`
           : String(reason || 'Unknown promise rejection');
+      trackScriptError(reason instanceof Error ? reason.name : 'Error', 0);
       reportRuntimeError('unhandled-rejection', message);
     };
 
@@ -424,6 +496,15 @@ export default function Home() {
       reader.onload = () => resolve(reader.result as string);
       reader.onerror = reject;
       reader.readAsDataURL(file);
+    });
+  };
+
+  const readImageDimensions = (dataUrl: string): Promise<{ width: number; height: number }> => {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => resolve({ width: img.naturalWidth || 280, height: img.naturalHeight || 180 });
+      img.onerror = () => resolve({ width: 280, height: 180 });
+      img.src = dataUrl;
     });
   };
 
@@ -448,56 +529,226 @@ export default function Home() {
     });
   };
 
-  const handleFileChange = useCallback(
-    async (event: ChangeEvent<HTMLInputElement>) => {
-      const files = event.target.files;
-      if (!files) return;
+  const addPhotoFiles = useCallback(
+    async (fileList: FileList | File[]) => {
+      const files = Array.from(fileList);
+      if (!files.length) return;
+
+      const remainingSlots = Math.max(0, MAX_PHOTOS - photos.length);
+      if (remainingSlots === 0) {
+        toast({
+          title: `最多上傳 ${MAX_PHOTOS} 張照片`,
+          description: '請先移除一張舊照片，再加入新的照片。',
+          variant: 'destructive',
+        });
+        return;
+      }
 
       const newPhotosPromises: Promise<Photo | null>[] = [];
-      let currentPhotoCount = photos.length;
+      let overflowCount = 0;
+      let tooLargeCount = 0;
+      let heicCount = 0;
+      let unsupportedCount = 0;
 
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        if (currentPhotoCount + i >= MAX_PHOTOS) break;
-        if (file.size > MAX_FILE_SIZE) continue;
-        if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) continue;
+      for (const file of files) {
+        const isHeic = /\.(heic|heif)$/i.test(file.name) || /image\/(heic|heif)/i.test(file.type);
+        if (isHeic) {
+          heicCount += 1;
+          trackStatFail('photoReject', 'file-unsupported', false);
+          continue;
+        }
+        if (!ACCEPTED_IMAGE_TYPES.includes(file.type)) {
+          unsupportedCount += 1;
+          trackStatFail('photoReject', 'file-unsupported', false);
+          continue;
+        }
+        if (file.size > MAX_FILE_SIZE) {
+          tooLargeCount += 1;
+          trackStatFail('photoReject', 'file-too-large', false);
+          continue;
+        }
+        if (newPhotosPromises.length >= remainingSlots) {
+          overflowCount += 1;
+          continue;
+        }
 
-        const photoId = `${file.name}-${Date.now()}`;
+        const photoId = `${file.name}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
         const previewUrl = URL.createObjectURL(file);
 
         newPhotosPromises.push(
-          readFileAsDataURL(file).then(dataUrl => ({
-            id: photoId,
-            file,
-            previewUrl,
-            description: '',
-            isGenerating: false,
-            dataUrl,
-          }))
+          readFileAsDataURL(file).then(async (dataUrl) => {
+            const dims = await readImageDimensions(dataUrl);
+            return {
+              id: photoId,
+              file,
+              previewUrl,
+              description: '',
+              isGenerating: false,
+              dataUrl,
+              width: dims.width,
+              height: dims.height,
+            };
+          })
         );
+      }
+
+      if (heicCount > 0) {
+        toast({
+          title: `偵測到 ${heicCount} 張 iPhone HEIC 照片`,
+          description: '瀏覽器無法直接讀取 HEIC，請改選 JPG／PNG／WebP（或在手機相簿分享轉存 JPG 後再傳）。',
+          variant: 'destructive',
+        });
+      } else if (unsupportedCount > 0) {
+        toast({
+          title: `有 ${unsupportedCount} 個檔案格式不支援`,
+          description: '請上傳 JPG、PNG 或 WebP 格式的照片。',
+          variant: 'destructive',
+        });
+      }
+      if (tooLargeCount > 0) {
+        toast({
+          title: `有 ${tooLargeCount} 張照片超過 20MB 上限`,
+          description: '請縮小檔案後再重新上傳。',
+          variant: 'destructive',
+        });
+      }
+      if (overflowCount > 0) {
+        toast({
+          title: `最多上傳 ${MAX_PHOTOS} 張照片`,
+          description: `已保留前 ${remainingSlots} 張，略過多出的 ${overflowCount} 張。`,
+        });
       }
 
       const validNewPhotos = (await Promise.all(newPhotosPromises)).filter((p): p is Photo => p !== null);
 
       if (validNewPhotos.length > 0) {
-        setPhotos(prev => [...prev, ...validNewPhotos].slice(0, MAX_PHOTOS));
+        setIsSampleMode(false);
+        trackStat('photoAdd', validNewPhotos.length);
+        setPhotos((prev) => [...prev, ...validNewPhotos].slice(0, MAX_PHOTOS));
         setTimeout(() => {
           generateDescriptionsButtonRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         }, 300);
       }
+    },
+    [photos.length, toast]
+  );
 
+  const handleFileChange = useCallback(
+    async (event: ChangeEvent<HTMLInputElement>) => {
+      if (event.target.files) {
+        await addPhotoFiles(event.target.files);
+      }
       if (event.target) event.target.value = '';
     },
-    [photos.length]
+    [addPhotoFiles]
+  );
+
+  const handleUploadDragEnter = useCallback((event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    setIsDragging(true);
+  }, []);
+
+  const handleUploadDragOver = useCallback((event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (!isDragging) setIsDragging(true);
+  }, [isDragging]);
+
+  const handleUploadDragLeave = useCallback((event: DragEvent<HTMLLabelElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) return;
+    setIsDragging(false);
+  }, []);
+
+  const handleUploadDrop = useCallback(
+    async (event: DragEvent<HTMLLabelElement>) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setIsDragging(false);
+      if (event.dataTransfer?.files?.length) {
+        await addPhotoFiles(event.dataTransfer.files);
+      }
+    },
+    [addPhotoFiles]
   );
 
   const handlePhotoRemove = useCallback((id: string) => {
     setPhotos(prev => {
       const photoToRemove = prev.find(p => p.id === id);
-      if (photoToRemove) URL.revokeObjectURL(photoToRemove.previewUrl);
+      if (photoToRemove && !photoToRemove.isSample && photoToRemove.previewUrl.startsWith('blob:')) {
+        URL.revokeObjectURL(photoToRemove.previewUrl);
+      }
       return prev.filter(p => p.id !== id);
     });
   }, []);
+
+  const handlePhotoDescriptionChange = useCallback((id: string, value: string) => {
+    setPhotos((prev) => prev.map((p) => (p.id === id ? { ...p, description: value } : p)));
+  }, []);
+
+  const handleLoadSample = useCallback(() => {
+    const sample = buildSampleMeetingPack();
+    photos.forEach((p) => {
+      if (!p.isSample && p.previewUrl.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+    });
+    form.reset({
+      teachingArea: sample.teachingArea,
+      meetingType: sample.meetingType,
+      meetingTopic: sample.meetingTopic,
+      meetingDate: sample.meetingDate,
+      communityMembers: sample.communityMembers,
+    });
+    setPhotos(
+      sample.photos.map((p) => ({
+        ...p,
+        isGenerating: false,
+        isSample: true,
+      }))
+    );
+    setSummary(sample.summary);
+    setIsEditingSummary(false);
+    setIsSampleMode(true);
+    setDescriptionProgress(100);
+    trackStat('demo');
+    toast({
+      title: '✨ 已載入示範會議（免登入體驗）',
+      description: '你可以直接微調文字、看期刊預覽，或按下方試匯出 Word／PDF。',
+    });
+    setTimeout(() => {
+      summaryPreviewRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 250);
+  }, [form, photos, toast]);
+
+  const handleClearSample = useCallback(() => {
+    photos.forEach((p) => {
+      if (!p.isSample && p.previewUrl.startsWith('blob:')) URL.revokeObjectURL(p.previewUrl);
+    });
+    form.reset({
+      teachingArea: '',
+      meetingType: '社群會議紀錄',
+      meetingTopic: '',
+      communityMembers: '',
+    });
+    setPhotos([]);
+    setSummary('');
+    setIsEditingSummary(false);
+    setIsSampleMode(false);
+    setDescriptionProgress(null);
+    toast({ title: '已清空範例內容', description: '現在可以填入你自己的會議資料囉。' });
+  }, [form, photos, toast]);
+
+  const handleToggleStats = useCallback((checked: boolean) => {
+    setStatsEnabled(checked);
+    setStatsEnabledState(checked);
+    toast({
+      title: checked ? '已開啟匿名使用統計' : '已關閉匿名使用統計',
+      description: checked
+        ? '只會送出匿名次數與錯誤代碼，不含任何個資或會議內容。'
+        : '之後本裝置不會再送出任何匿名統計資料。',
+    });
+  }, [toast]);
 
   const isNonRetryableError = (error: unknown) => {
     const code = (error as { code?: string })?.code;
@@ -509,6 +760,7 @@ export default function Home() {
     const code = (error as { code?: string })?.code;
     if (code !== 'functions/resource-exhausted' || !((error as Error)?.message || '').includes('今天')) return false;
     setDailyQuotaOut(true);
+    trackStat('quotaOut');
     setTimeout(() => skillCardRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }), 400);
     return true;
   };
@@ -638,6 +890,7 @@ export default function Home() {
         setPhotos(prev => prev.map(p => p.id === photo.id ? { ...p, description: result.photoDescription, isGenerating: false } : p));
 
         if (!isError) {
+          trackStat('photoOk');
           const element = photoRefs.current[photo.id];
           if (element) {
             const rect = element.getBoundingClientRect();
@@ -653,6 +906,7 @@ export default function Home() {
         }
 
         if (isError) {
+          trackStatFail('photoFail', classifyCallableError({ message: result.photoDescription }, result.errorCode));
           toast({ title: '處理異常', description: `照片 ${index}：${result.photoDescription}`, variant: 'destructive' });
         }
         if (result.errorCode === 'billing-depleted') {
@@ -663,6 +917,7 @@ export default function Home() {
       } catch (error) {
         const message = describeCallError(error);
         noteDailyQuotaOut(error);
+        trackStatFail('photoFail', classifyCallableError(error));
         setPhotos(prev => prev.map(p => p.id === photo.id ? { ...p, description: message, isGenerating: false } : p));
         if (isNonRetryableError(error)) {
           toast({ title: '處理異常', description: `照片 ${index}：${message}`, variant: 'destructive' });
@@ -714,6 +969,7 @@ export default function Home() {
       setPhotos(prev => prev.map(p => p.id === photoId ? { ...p, description: result.photoDescription, isGenerating: false } : p));
 
       if (!isError) {
+        trackStat('photoOk');
         const element = photoRefs.current[photoId];
         if (element) {
           const rect = element.getBoundingClientRect();
@@ -727,11 +983,13 @@ export default function Home() {
           });
         }
       } else {
+        trackStatFail('photoFail', classifyCallableError({ message: result.photoDescription }, result.errorCode));
         toast({ title: '處理異常', description: result.photoDescription, variant: 'destructive' });
       }
     } catch (error) {
       const message = describeCallError(error);
       noteDailyQuotaOut(error);
+      trackStatFail('photoFail', classifyCallableError(error));
       setPhotos(prev => prev.map(p => p.id === photoId ? { ...p, description: message, isGenerating: false } : p));
       toast({ title: '系統錯誤', description: message === '產出失敗' ? '呼叫分析函式時發生錯誤。' : message, variant: 'destructive' });
     }
@@ -762,6 +1020,9 @@ export default function Home() {
         photoDescriptions,
       });
       setSummary(response.data.summary);
+      setIsEditingSummary(false);
+      setIsSampleMode(false);
+      trackStat('summaryOk');
       if (typeof response.data.remaining === 'number') setSummaryRemaining(response.data.remaining);
       setSummaryGenerationProgress(100);
       // 成功通知由後端 generateMeetingSummary 發送（含照片數、字數、耗時），前端不重複發
@@ -776,6 +1037,7 @@ export default function Home() {
     } catch (error) {
       setIsGeneratingSummary(false);
       setSummaryGenerationProgress(null);
+      trackStatFail('summaryFail', classifyCallableError(error));
       // functions/internal = 後端已發過失敗通知；其他（網路、人機驗證、上限）後端看不到，才由前端回報
       if ((error as { code?: string })?.code !== 'functions/internal') reportClientEvent({
         status: 'failed',
@@ -842,8 +1104,12 @@ export default function Home() {
         const isUnorderedList = /^[*+-]\s/.test(trimmed);
         if (isOrderedList || isUnorderedList) {
           const content = trimmed.replace(/^(\d+\.|[*+-])\s/, '');
+          const prefix = isOrderedList ? `${trimmed.match(/^\d+\./)![0]} ` : '';
           const parts = content.split(/(\*\*.*?\*\*)/);
-          const children = parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true }) : new TextRun(part));
+          const children = [
+            ...(prefix ? [new TextRun(prefix)] : []),
+            ...parts.map(part => part.startsWith('**') && part.endsWith('**') ? new TextRun({ text: part.slice(2, -2), bold: true }) : new TextRun(part)),
+          ];
           elements.push(new Paragraph({ children, bullet: isUnorderedList ? { level: 0 } : undefined, indent: { left: 720 }, spacing: { before: 80, after: 80 } }));
           return;
         }
@@ -875,7 +1141,7 @@ export default function Home() {
           children: [new Paragraph({
             children: [new ImageRun({
               data: dataUrlToUint8Array(photo.dataUrl),
-              transformation: { width: 280, height: 180 },
+              transformation: fitBox(photo.width || 280, photo.height || 180, 280, 180),
             } as any)],
             alignment: AlignmentType.CENTER,
           })],
@@ -973,32 +1239,38 @@ export default function Home() {
 
     const blob = await Packer.toBlob(doc);
     saveAs(blob, `會議報告_${displayTopic}_${format(new Date(), 'yyyyMMdd')}.docx`);
+    trackStat('exportWord');
     toast({ title: '匯出成功', description: '優化版 Word 檔案已開始下載。' });
 
-    httpsCallable(functions, 'notifyExport')({
-      exportType: 'word',
-      teachingArea,
-      meetingTopic,
-      meetingDate: format(meetingDate, 'yyyy-MM-dd'),
-      communityMembers,
-    }).catch(() => { /* 通知失敗忽略 */ });
-  }, [summary, photos, form, toast]);
+    if (!isSampleMode) {
+      httpsCallable(functions, 'notifyExport')({
+        exportType: 'word',
+        teachingArea,
+        meetingTopic,
+        meetingDate: format(meetingDate, 'yyyy-MM-dd'),
+        communityMembers,
+      }).catch(() => { /* 通知失敗忽略 */ });
+    }
+  }, [summary, photos, form, isSampleMode, toast]);
 
   const exportToPDF = useCallback(() => {
     if (!summary) return;
+    trackStat('exportPdf');
     toast({
       title: '🖨️ 即將開啟列印對話框',
       description: '請在對話框中選擇「另存為 PDF」並按下儲存即可下載報告。',
     });
 
     const { teachingArea, meetingTopic, meetingDate, communityMembers } = form.getValues();
-    httpsCallable(functions, 'notifyExport')({
-      exportType: 'pdf',
-      teachingArea,
-      meetingTopic,
-      meetingDate: meetingDate ? format(meetingDate, 'yyyy-MM-dd') : '',
-      communityMembers,
-    }).catch(() => { /* 通知失敗忽略 */ });
+    if (!isSampleMode) {
+      httpsCallable(functions, 'notifyExport')({
+        exportType: 'pdf',
+        teachingArea,
+        meetingTopic,
+        meetingDate: meetingDate ? format(meetingDate, 'yyyy-MM-dd') : '',
+        communityMembers,
+      }).catch(() => { /* 通知失敗忽略 */ });
+    }
 
     // 瀏覽器「另存為 PDF」以頁面標題作為預設檔名。
     const pdfTitle = [
@@ -1021,7 +1293,7 @@ export default function Home() {
         throw error;
       }
     }, 400);
-  }, [summary, form, toast]);
+  }, [summary, form, isSampleMode, toast]);
 
   const allDescribed = photos.length > 0 && photos.every(p => !!p.description && !p.isGenerating);
   const canSummarize = allDescribed;
@@ -1030,7 +1302,7 @@ export default function Home() {
   return (
     <TooltipProvider>
       <div className="dmg-shell" id="report-content">
-        <EditorialHeader />
+        <EditorialHeader onOpenBoba={() => openBobaDialog('boba-masthead')} />
 
         <Form {...form}>
           <main className="dmg-main">
@@ -1048,20 +1320,26 @@ export default function Home() {
                     <div className="dmg-login__title">已登入：{user.displayName || user.email}</div>
                     <div className="dmg-login__sub">
                       {summaryRemaining === null
-                        ? `每個帳號每天可產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
-                        : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`}
+                        ? `每個帳號每天可免費使用阿凱老師共用額度產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
+                        : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份免費共用 AI 會議摘要（台北時間午夜重新計算）`}
                       {photoRemaining !== null && photoRemaining <= 8 && `・照片描述今日還可 ${photoRemaining} 張`}
-                      {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer">次數不夠用？改用 Gemini 技能</a>
+                      {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>次數不夠用？改用 Gemini 技能</a>
                     </div>
                   </>
                 ) : (
                   <>
                     <div className="dmg-login__title">請先用 Google 帳號登入，才能使用 AI 功能</div>
-                    <div className="dmg-login__sub">登入後每個帳號每天可產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。</div>
+                    <div className="dmg-login__sub">登入後每個帳號每天可免費使用阿凱老師自費共用額度產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。</div>
                   </>
                 )}
               </div>
               <div className="dmg-login__action">
+                <BobaPillButton
+                  onClick={() => openBobaDialog('boba-quota')}
+                  label="好用嗎？請喝珍奶"
+                  size="md"
+                  variant="warm"
+                />
                 {user ? (
                   <button type="button" className="dmg-btn dmg-btn--ghost" onClick={() => signOutGoogle()}>
                     <LogOut size={16} /> <span>登出</span>
@@ -1070,6 +1348,34 @@ export default function Home() {
                   <button type="button" className="dmg-btn dmg-btn--ink" onClick={handleSignIn} disabled={authLoading || isSigningIn}>
                     {isSigningIn ? <Loader2 size={16} className="animate-spin" /> : <LogIn size={16} />}
                     <span>{isSigningIn ? '登入中…' : '用 Google 帳號登入'}</span>
+                  </button>
+                )}
+              </div>
+            </section>
+
+            {/* 免登入快速試玩範例條：手邊沒有照片也能 3 秒看期刊版型並試匯出 Word／PDF */}
+            <section className={cn('dmg-demo-bar no-print', isSampleMode && 'is-active')}>
+              <div className="dmg-demo-bar__text">
+                {isSampleMode ? (
+                  <>
+                    <strong>✨ 目前為示範會議模式</strong>
+                    <span>可以直接微調照片描述或會議摘要，並試試匯出 Word／PDF 效果（不耗用每日額度）</span>
+                  </>
+                ) : (
+                  <>
+                    <strong>手邊還沒有會議照片？</strong>
+                    <span>免登入、不扣額度，一鍵載入範例看看期刊版摘要與 Word／PDF 匯出成品</span>
+                  </>
+                )}
+              </div>
+              <div className="dmg-demo-bar__actions">
+                {isSampleMode ? (
+                  <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleClearSample}>
+                    <RotateCcw size={15} /> <span>清空範例，改填自己的會議</span>
+                  </button>
+                ) : (
+                  <button type="button" className="dmg-btn dmg-btn--ghost" onClick={handleLoadSample}>
+                    <Sparkles size={15} /> <span>一鍵體驗範例會議</span>
                   </button>
                 )}
               </div>
@@ -1091,10 +1397,10 @@ export default function Home() {
                   </ol>
                 </div>
                 <div className="dmg-skill-card__action">
-                  <a className="dmg-btn dmg-btn--ink" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer">
+                  <a className="dmg-btn dmg-btn--ink" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>
                     <Wand2 size={16} /> <span>前往下載技能</span>
                   </a>
-                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/customize/skills" target="_blank" rel="noopener noreferrer">
+                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/customize/skills" target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>
                     <Sparkles size={16} /> <span>打開 Gemini 技能頁</span>
                   </a>
                 </div>
@@ -1202,11 +1508,15 @@ export default function Home() {
                 <label
                   id="field-photos"
                   htmlFor="photo-upload"
-                  className="dmg-upload"
+                  className={cn('dmg-upload', isDragging && 'is-dragging')}
+                  onDragEnter={handleUploadDragEnter}
+                  onDragOver={handleUploadDragOver}
+                  onDragLeave={handleUploadDragLeave}
+                  onDrop={handleUploadDrop}
                 >
                   <div className="dmg-upload__icon"><UploadCloud size={28} /></div>
                   <div>
-                    <div className="dmg-upload__title">點擊或拖曳上傳照片</div>
+                    <div className="dmg-upload__title">{isDragging ? '放開滑鼠即可加入照片' : '點擊或拖曳上傳照片'}</div>
                     <div className="dmg-upload__sub">JPG / PNG / WEBP · 單檔 ≤ 20 MB · 最多 {MAX_PHOTOS} 張</div>
                   </div>
                   <div className="dmg-upload__cta">選擇檔案</div>
@@ -1215,7 +1525,7 @@ export default function Home() {
                     ref={fileInputRef}
                     type="file"
                     multiple
-                    accept="image/*"
+                    accept="image/jpeg,image/png,image/webp"
                     className="hidden"
                     onChange={handleFileChange}
                   />
@@ -1280,11 +1590,21 @@ export default function Home() {
                           </div>
                           <div className="dmg-photo__caption">
                             <div className="dmg-photo__caplabel">
-                              {isFailed ? '⚠ 處理異常' : '觀察 · OBSERVATION'}
+                              <span>{isFailed ? '⚠ 處理異常' : '觀察 · OBSERVATION'}</span>
+                              {!photo.isGenerating && <span className="dmg-photo__edithint">可直接點擊微調</span>}
                             </div>
-                            <p className="dmg-photo__captext">
-                              {photo.description || '尚未產生描述 — 請按下『產生照片描述』開始分析'}
-                            </p>
+                            {photo.isGenerating ? (
+                              <p className="dmg-photo__captext">AI 正在仔細觀察教學互動…</p>
+                            ) : (
+                              <textarea
+                                className="dmg-photo__textarea"
+                                rows={3}
+                                value={photo.description}
+                                placeholder="尚未產生描述 — 可按下方『產生照片描述』，或直接在此手動輸入"
+                                onChange={(e) => handlePhotoDescriptionChange(photo.id, e.target.value)}
+                                aria-label="照片觀察描述"
+                              />
+                            )}
                           </div>
                         </div>
                       );
@@ -1333,7 +1653,7 @@ export default function Home() {
                   </div>
                   <div>
                     <div className="dmg-summary-meta__k">產出長度</div>
-                    <div className="dmg-summary-meta__v">300 – 500 字 · 期刊版型</div>
+                    <div className="dmg-summary-meta__v">600 – 1000 字 · 期刊版型</div>
                   </div>
                   <div>
                     <div className="dmg-summary-meta__k">使用模型</div>
@@ -1362,16 +1682,55 @@ export default function Home() {
 
                 {summary && (
                   <div ref={summaryPreviewRef} className="dmg-summary-wrap">
-                    <EditorialSummary
-                      markdown={summary}
-                      info={{
-                        area: form.getValues().teachingArea,
-                        type: form.getValues().meetingType,
-                        topic: form.getValues().meetingTopic,
-                        date: form.getValues().meetingDate ? format(form.getValues().meetingDate, 'yyyy-MM-dd') : '',
-                        members: form.getValues().communityMembers,
-                      }}
-                    />
+                    <div className="dmg-summary-toolbar no-print">
+                      <span className="dmg-summary-toolbar__meta">
+                        共 {summary.replace(/\s+/g, '').length} 字 · 修改後匯出 Word／PDF 會直接套用
+                      </span>
+                      <div className="dmg-summary-toolbar__actions">
+                        <BobaPillButton
+                          onClick={() => openBobaDialog('boba-summary')}
+                          label="省下時間了嗎？請喝珍奶"
+                          size="sm"
+                          variant="warm"
+                        />
+                        <button
+                          type="button"
+                          className="dmg-btn dmg-btn--ghost dmg-btn--sm"
+                          onClick={() => setIsEditingSummary((prev) => !prev)}
+                        >
+                          {isEditingSummary ? (
+                            <><Eye size={14} /> <span>切回期刊預覽</span></>
+                          ) : (
+                            <><Pencil size={14} /> <span>微調摘要文字</span></>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                    {isEditingSummary ? (
+                      <div className="dmg-summary-editor-wrap no-print">
+                        <textarea
+                          className="dmg-summary-editor"
+                          rows={14}
+                          value={summary}
+                          onChange={(e) => setSummary(e.target.value)}
+                          aria-label="編輯會議摘要內容"
+                        />
+                        <p className="dmg-summary-editor__hint">
+                          支援 Markdown 語法（## 標題、**粗體**、1. 編號、- 項目符號），切回預覽即可確認期刊排版
+                        </p>
+                      </div>
+                    ) : (
+                      <EditorialSummary
+                        markdown={summary}
+                        info={{
+                          area: form.getValues().teachingArea,
+                          type: form.getValues().meetingType,
+                          topic: form.getValues().meetingTopic,
+                          date: form.getValues().meetingDate ? format(form.getValues().meetingDate, 'yyyy-MM-dd') : '',
+                          members: form.getValues().communityMembers,
+                        }}
+                      />
+                    )}
                   </div>
                 )}
               </StepCard>
@@ -1421,7 +1780,21 @@ export default function Home() {
             </form>
 
             <footer className="dmg-foot no-print">
+              <BobaFooterNote onClick={() => openBobaDialog('boba-footer')} />
               <div className="dmg-foot__rule" />
+              <div className="dmg-foot__privacy">
+                <label className="dmg-foot__toggle">
+                  <input
+                    type="checkbox"
+                    checked={statsEnabled}
+                    onChange={(e) => handleToggleStats(e.target.checked)}
+                  />
+                  <span>協助改善工具：傳送匿名使用次數與錯誤代碼</span>
+                </label>
+                <span className="dmg-foot__privacy-note">
+                  僅記錄匿名次數、裝置類型與錯誤短碼，絕不收集姓名、Email、照片或會議內容，隨時可關閉
+                </span>
+              </div>
               <div className="dmg-foot__row">
                 <span>領域共備GO · 教師專業社群協力誌</span>
                 <span>由 Gemini 提供 AI 能力</span>
@@ -1443,13 +1816,21 @@ export default function Home() {
       </div>
 
       {/* Floating Buttons */}
-      <div className="fixed bottom-6 right-6 z-[100] flex flex-col items-end gap-3 no-print">
+      <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-3 no-print">
         <TooltipProvider delayDuration={100}>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <BobaFloatButton onClick={() => openBobaDialog('boba-float')} />
+            </TooltipTrigger>
+            <TooltipContent side="left" className="md:hidden"><p>請阿凱老師喝杯珍奶</p></TooltipContent>
+          </Tooltip>
+
           <Tooltip>
             <TooltipTrigger asChild>
               <a
                 href="https://document-ai-companion-ipad4.replit.app"
                 target="_blank"
+                rel="noopener noreferrer"
                 className="group flex items-center justify-center gap-0 md:gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 w-14 h-14 md:w-auto md:h-auto md:px-6 md:py-3.5 text-white shadow-lg shadow-purple-900/20 border border-white/10 hover:shadow-purple-500/40 hover:scale-105 active:scale-95 transition-all duration-300 ease-out"
               >
                 <span className="text-xl shrink-0">🦄</span>
@@ -1464,6 +1845,7 @@ export default function Home() {
               <a
                 href="https://line.me/R/ti/p/@733oiboa?oat_content=url&ts=05120012"
                 target="_blank"
+                rel="noopener noreferrer"
                 className="group flex items-center justify-center gap-0 md:gap-2 rounded-full bg-gradient-to-r from-amber-500 to-rose-600 w-14 h-14 md:w-auto md:h-auto md:px-6 md:py-3.5 text-white shadow-lg shadow-orange-900/20 border border-white/10 hover:shadow-orange-500/40 hover:scale-105 active:scale-95 transition-all duration-300 ease-out"
               >
                 <span className="text-xl shrink-0">🐝</span>
@@ -1474,7 +1856,13 @@ export default function Home() {
           </Tooltip>
         </TooltipProvider>
       </div>
-      <Toaster />
+
+      {/* 請阿凱老師喝杯珍奶說明彈窗（點按鈕開啟，絕不自動彈窗） */}
+      <BobaSupportDialog
+        open={bobaDialogOpen}
+        onOpenChange={setBobaDialogOpen}
+        source={bobaSource}
+      />
 
       {/* --- 列印專用隱藏範本 (專業文書白底版) --- */}
       <div id="printable-report" style={{

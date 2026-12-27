@@ -119,6 +119,32 @@
   text-transform: none;
   color: var(--accent-deep);
 }
+.dmg-masthead__support {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px 14px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--rule-soft);
+}
+.dmg-masthead__support-hint {
+  font-size: 12.5px;
+  color: var(--text-soft);
+  letter-spacing: 0.02em;
+}
+
+@keyframes dmgBobaBob {
+  0%, 100% { transform: translateY(0) rotate(-1.5deg); }
+  50% { transform: translateY(-5px) rotate(1.5deg); }
+}
+.dmg-boba-bob {
+  animation: dmgBobaBob 2.8s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dmg-boba-bob { animation: none; }
+}
 
 /* Main + Step Cards */
 .dmg-main {
@@ -301,7 +327,16 @@
   font-family: inherit;
   transition: all .25s;
 }
-.dmg-upload:hover { border-color: var(--accent-deep); background: var(--accent-tint); }
+.dmg-upload:hover,
+.dmg-upload.is-dragging {
+  border-color: var(--accent-deep);
+  background: var(--accent-tint);
+}
+.dmg-upload.is-dragging {
+  border-style: solid;
+  box-shadow: 0 0 0 4px color-mix(in oklch, var(--dmg-accent) 22%, transparent);
+  transform: scale(1.005);
+}
 .dmg-upload__icon {
   width: 52px; height: 52px; border-radius: 50%;
   background: var(--dmg-accent); color: var(--paper);
@@ -416,14 +451,46 @@
   flex: 1;
 }
 .dmg-photo__caplabel {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
   font-family: var(--mono); font-size: 10px; letter-spacing: 0.22em;
   color: var(--accent-deep); margin-bottom: 6px;
+}
+.dmg-photo__edithint {
+  font-family: var(--sans); font-size: 11px; letter-spacing: 0;
+  color: var(--text-mute);
 }
 .dmg-photo.is-failed .dmg-photo__caplabel { color: oklch(0.55 0.18 22); }
 .dmg-photo__captext {
   font-family: var(--serif); font-size: 14px; line-height: 1.7;
   color: var(--dmg-text); margin: 0;
   text-wrap: pretty;
+}
+.dmg-photo__textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 78px;
+  padding: 6px 8px;
+  margin: -4px -8px;
+  font-family: var(--serif); font-size: 14px; line-height: 1.7;
+  color: var(--dmg-text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 8px;
+  transition: border-color .2s, background .2s, box-shadow .2s;
+}
+.dmg-photo__textarea:hover {
+  border-color: var(--rule-soft);
+  background: var(--paper-2);
+}
+.dmg-photo__textarea:focus {
+  outline: none;
+  border-color: var(--ink-deep);
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--ink-tint);
+}
+.dmg-photo.is-failed .dmg-photo__textarea {
+  color: oklch(0.45 0.16 22);
+  font-weight: 600;
 }
 .dmg-photo.is-failed .dmg-photo__captext {
   color: oklch(0.45 0.16 22);
@@ -468,6 +535,73 @@
   border-color: var(--rule);
 }
 .dmg-btn--ghost:not(:disabled):hover { background: var(--paper-3); }
+.dmg-btn--sm { padding: 7px 14px; font-size: 13px; gap: 6px; }
+
+/* 免登入快速體驗範例列 */
+.dmg-demo-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 14px 20px;
+  background: var(--paper-2);
+  border: 1px dashed var(--rule);
+  border-radius: var(--dmg-radius);
+}
+.dmg-demo-bar.is-active {
+  background: var(--accent-tint);
+  border-style: solid;
+  border-color: var(--dmg-accent);
+}
+.dmg-demo-bar__text {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 12px;
+  font-size: 13.5px; color: var(--text-soft); line-height: 1.6;
+}
+.dmg-demo-bar__text strong {
+  font-family: var(--serif); font-size: 14.5px; color: var(--ink-deep);
+}
+.dmg-demo-bar__actions { flex: none; }
+@media (max-width: 720px) {
+  .dmg-demo-bar { flex-direction: column; align-items: stretch; padding: 14px 16px; gap: 10px; }
+  .dmg-demo-bar__actions .dmg-btn { width: 100%; justify-content: center; }
+}
+
+/* 會議摘要預覽／編輯工具列 */
+.dmg-summary-toolbar {
+  display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px;
+  margin-bottom: 12px;
+}
+.dmg-summary-toolbar__meta {
+  font-size: 12.5px; color: var(--text-mute);
+}
+.dmg-summary-toolbar__actions {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+}
+.dmg-summary-editor-wrap {
+  background: var(--paper);
+  border: 1px solid var(--ink-deep);
+  border-radius: calc(var(--dmg-radius) * 0.6);
+  padding: 16px;
+  box-shadow: var(--shadow-1);
+}
+.dmg-summary-editor {
+  width: 100%;
+  min-height: 300px;
+  resize: vertical;
+  padding: 12px 14px;
+  font-family: var(--serif); font-size: 15px; line-height: 1.85;
+  color: var(--dmg-text);
+  background: var(--paper-2);
+  border: 1px solid var(--rule-soft);
+  border-radius: 10px;
+}
+.dmg-summary-editor:focus {
+  outline: none;
+  border-color: var(--ink-deep);
+  background: var(--paper);
+  box-shadow: 0 0 0 3px var(--ink-tint);
+}
+.dmg-summary-editor__hint {
+  margin: 8px 0 0;
+  font-size: 12px; color: var(--text-mute);
+}
 
 /* Google 登入列（AI 功能必須登入） */
 .dmg-login {
@@ -496,16 +630,23 @@
   color: var(--ink-deep); overflow-wrap: anywhere;
 }
 .dmg-login__sub { margin-top: 4px; font-size: 13.5px; line-height: 1.6; color: var(--text-soft); }
-.dmg-login__action { flex: none; }
-.dmg-login__action .dmg-btn { min-height: 48px; }
+.dmg-login__action {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.dmg-login__action .dmg-btn { min-height: 44px; }
 @media (max-width: 720px) {
   .dmg-login { flex-wrap: wrap; padding: 16px; gap: 12px 14px; }
   .dmg-login__icon { width: 38px; height: 38px; }
   .dmg-login__body { flex-basis: calc(100% - 56px); }
-  .dmg-login__action { flex-basis: 100%; }
-  .dmg-login__action .dmg-btn { width: 100%; justify-content: center; }
+  .dmg-login__action { flex-basis: 100%; flex-direction: column-reverse; align-items: stretch; }
+  .dmg-login__action > * { width: 100%; justify-content: center; }
 }
-@media print { .dmg-login, .dmg-skill-card { display: none !important; } }
+@media print { .dmg-login, .dmg-skill-card, .dmg-masthead__support, .dmg-boba-note { display: none !important; } }
 
 /* 次數用完時的「改用 Gemini 技能」提醒卡 */
 .dmg-login__link { color: var(--ink-deep); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; }
@@ -730,7 +871,27 @@
 
 /* Footer */
 .dmg-foot { margin-top: 32px; }
+.dmg-boba-note { margin-bottom: 18px; }
 .dmg-foot__rule { height: 1px; background: var(--rule); margin-bottom: 14px; }
+.dmg-foot__privacy {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px;
+  margin-bottom: 14px;
+  padding: 10px 14px;
+  background: var(--paper-2);
+  border: 1px solid var(--rule-soft);
+  border-radius: 10px;
+  font-size: 12.5px; color: var(--text-soft);
+}
+.dmg-foot__toggle {
+  display: inline-flex; align-items: center; gap: 8px;
+  cursor: pointer; font-weight: 600; color: var(--ink-deep);
+}
+.dmg-foot__toggle input[type="checkbox"] {
+  width: 16px; height: 16px; accent-color: var(--ink-deep); cursor: pointer;
+}
+.dmg-foot__privacy-note {
+  font-size: 12px; color: var(--text-mute); line-height: 1.5;
+}
 .dmg-foot__row {
   display: flex; justify-content: space-between; flex-wrap: wrap; gap: 12px;
   font-family: var(--mono); font-size: 11px; letter-spacing: 0.18em;
