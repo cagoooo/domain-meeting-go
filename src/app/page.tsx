@@ -1787,7 +1787,7 @@ export default function Home() {
         </Form>
       </div>
 
-      {/* Floating Buttons */}
+      {/* Floating Button：右下角僅保留可愛請喝珍奶鈕，畫面乾淨不擋字 */}
       <div className="fixed bottom-6 right-6 z-40 flex flex-col items-end gap-3 no-print">
         <TooltipProvider delayDuration={100}>
           <Tooltip>
@@ -1795,36 +1795,6 @@ export default function Home() {
               <BobaFloatButton onClick={() => openBobaDialog('boba-float')} />
             </TooltipTrigger>
             <TooltipContent side="left" className="md:hidden"><p>請阿凱老師喝杯珍奶</p></TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <a
-                href="https://document-ai-companion-ipad4.replit.app"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center justify-center gap-0 md:gap-2 rounded-full bg-gradient-to-r from-indigo-600 to-purple-600 w-14 h-14 md:w-auto md:h-auto md:px-6 md:py-3.5 text-white shadow-lg shadow-purple-900/20 border border-white/10 hover:shadow-purple-500/40 hover:scale-105 active:scale-95 transition-all duration-300 ease-out"
-              >
-                <span className="text-xl shrink-0">🦄</span>
-                <span className="hidden md:inline text-sm font-bold tracking-wide whitespace-nowrap">創建專屬助手</span>
-              </a>
-            </TooltipTrigger>
-            <TooltipContent side="left" className="md:hidden"><p>創建專屬助手🦄</p></TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <a
-                href="https://line.me/R/ti/p/@733oiboa?oat_content=url&ts=05120012"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="group flex items-center justify-center gap-0 md:gap-2 rounded-full bg-gradient-to-r from-amber-500 to-rose-600 w-14 h-14 md:w-auto md:h-auto md:px-6 md:py-3.5 text-white shadow-lg shadow-orange-900/20 border border-white/10 hover:shadow-orange-500/40 hover:scale-105 active:scale-95 transition-all duration-300 ease-out"
-              >
-                <span className="text-xl shrink-0">🐝</span>
-                <span className="hidden md:inline text-sm font-bold tracking-wide whitespace-nowrap">點『石』成金 (評語優化)</span>
-              </a>
-            </TooltipTrigger>
-            <TooltipContent side="left" className="md:hidden"><p>點『石』成金🐝 (評語優化)</p></TooltipContent>
           </Tooltip>
         </TooltipProvider>
       </div>
