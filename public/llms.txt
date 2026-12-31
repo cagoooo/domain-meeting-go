@@ -1,0 +1,26 @@
+# 領域共備 GO（會議記錄自動產出平台 Pro）
+
+> 國小教師領域會議與專業學習社群的 AI 會議紀錄與觀課報告自動產出平台。
+
+- 正式網址：https://cagoooo.github.io/domain-meeting-go/
+- 作者：阿凱老師（桃園市龍潭區石門國民小學，https://cagoooo.github.io/Akai/ ）
+- Akai 站內介紹：https://cagoooo.github.io/Akai/tool/84/
+- 教學情境長文：https://cagoooo.github.io/Akai/blog/meeting-84-domain-go-pro/
+
+## 主要功能
+- 自動整理討論摘要與觀課觀察描述
+- 期刊與報紙頭版風格排版預覽
+- 匯出 Word／PDF 共備成果報告
+
+## 常見問題
+### 領域共備 GO 可以幫老師省下哪些會議紀錄時間？
+老師只要貼上共備筆記、討論重點或觀課照片，就能協助整理專業觀察描述、會議摘要與待辦決議，並一鍵匯出精美排版報告與 Word／PDF 檔。
+
+### 支援哪種格式的會議成果匯出？
+內建報紙頭版／期刊風格排版預覽，支援匯出列印 PDF 與可編輯檔案，方便直接繳交教務處或納入教師專業學習社群成果冊。
+
+### 如果老師習慣直接用自己的 Gemini 帳號整理會議紀錄，有替代方案嗎？
+有的，阿凱老師也提供 #151「領域共備 GO Gemini Skill 技能包」（https://cagoooo.github.io/domain-meeting-go-skill/ ），可直接匯入 Gemini 使用。
+
+### 使用 AI 整理會議紀錄時有哪些個資注意事項？
+上傳照片或討論內容前，建議先移除學生全名與敏感個資，正式核章存檔前務必由記錄老師逐項核對決議與負責人員。

@@ -18,6 +18,9 @@ export const metadata: Metadata = {
   metadataBase: new URL('https://cagoooo.github.io/'),
   title: '領域共備GO - 教師社群 AI 觀察紀錄助手',
   description: '專業國小教師社群會議紀錄助手，自動生成觀察描述、會議摘要與精美 Word/PDF 報告，提升協作與研究效率。',
+  alternates: { canonical: SITE_URL, languages: { 'zh-TW': SITE_URL } },
+  authors: [{ name: '阿凱老師（桃園市龍潭區石門國民小學）', url: 'https://cagoooo.github.io/Akai/' }],
+  keywords: ['領域會議紀錄', '教師共備', '專業學習社群', '公開觀課', 'AI 會議摘要', '國小行政減量'],
   icons: {
     icon: FAVICON_URL,
     apple: FAVICON_URL,
@@ -183,6 +186,7 @@ export default function RootLayout({
             `,
           }}
         />
+        <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: "{\"@context\": \"https://schema.org\", \"@graph\": [{\"@type\": \"WebApplication\", \"@id\": \"https://cagoooo.github.io/domain-meeting-go/#app\", \"name\": \"領域共備 GO｜教師社群 AI 會議紀錄與觀課報告自動產出平台｜阿凱老師\", \"description\": \"專為台灣國中小教師領域會議與專業學習社群打造的 AI 會議紀錄平台，協助整理觀察描述、會議摘要並一鍵產出精美 Word／PDF 共備報告。\", \"url\": \"https://cagoooo.github.io/domain-meeting-go/\", \"image\": \"https://cagoooo.github.io/domain-meeting-go/og_preview.png\", \"inLanguage\": \"zh-Hant-TW\", \"isAccessibleForFree\": true, \"author\": {\"@type\": \"Person\", \"name\": \"阿凱老師\", \"url\": \"https://cagoooo.github.io/Akai/\", \"affiliation\": {\"@type\": \"EducationalOrganization\", \"name\": \"桃園市龍潭區石門國民小學\", \"alternateName\": \"Shih Men Elementary School\", \"url\": \"https://www.smes.tyc.edu.tw/\"}}, \"audience\": {\"@type\": \"EducationalAudience\", \"educationalRole\": \"teacher\"}, \"applicationCategory\": \"EducationalApplication\", \"operatingSystem\": \"Web\", \"offers\": {\"@type\": \"Offer\", \"price\": \"0\", \"priceCurrency\": \"TWD\"}, \"codeRepository\": \"https://github.com/cagoooo/domain-meeting-go\", \"subjectOf\": [{\"@type\": \"Article\", \"url\": \"https://cagoooo.github.io/Akai/blog/meeting-84-domain-go-pro/\"}, {\"@type\": \"WebPage\", \"url\": \"https://cagoooo.github.io/Akai/tool/84/\"}]}, {\"@type\": \"FAQPage\", \"@id\": \"https://cagoooo.github.io/domain-meeting-go/#faq\", \"mainEntity\": [{\"@type\": \"Question\", \"name\": \"領域共備 GO 可以幫老師省下哪些會議紀錄時間？\", \"acceptedAnswer\": {\"@type\": \"Answer\", \"text\": \"老師只要貼上共備筆記、討論重點或觀課照片，就能協助整理專業觀察描述、會議摘要與待辦決議，並一鍵匯出精美排版報告與 Word／PDF 檔。\"}}, {\"@type\": \"Question\", \"name\": \"支援哪種格式的會議成果匯出？\", \"acceptedAnswer\": {\"@type\": \"Answer\", \"text\": \"內建報紙頭版／期刊風格排版預覽，支援匯出列印 PDF 與可編輯檔案，方便直接繳交教務處或納入教師專業學習社群成果冊。\"}}, {\"@type\": \"Question\", \"name\": \"如果老師習慣直接用自己的 Gemini 帳號整理會議紀錄，有替代方案嗎？\", \"acceptedAnswer\": {\"@type\": \"Answer\", \"text\": \"有的，阿凱老師也提供 #151「領域共備 GO Gemini Skill 技能包」（https://cagoooo.github.io/domain-meeting-go-skill/ ），可直接匯入 Gemini 使用。\"}}, {\"@type\": \"Question\", \"name\": \"使用 AI 整理會議紀錄時有哪些個資注意事項？\", \"acceptedAnswer\": {\"@type\": \"Answer\", \"text\": \"上傳照片或討論內容前，建議先移除學生全名與敏感個資，正式核章存檔前務必由記錄老師逐項核對決議與負責人員。\"}}]}, {\"@type\": \"BreadcrumbList\", \"itemListElement\": [{\"@type\": \"ListItem\", \"position\": 1, \"name\": \"阿凱老師教育科技創新專區\", \"item\": \"https://cagoooo.github.io/Akai/\"}, {\"@type\": \"ListItem\", \"position\": 2, \"name\": \"領域共備 GO｜教師社群 AI 會議紀錄與觀課報告自動產出平台｜阿凱老師\", \"item\": \"https://cagoooo.github.io/domain-meeting-go/\"}]}]}" }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
@@ -192,6 +196,18 @@ export default function RootLayout({
       </head>
       <body className={cn("dmg-body antialiased")}>
         {children}
+        <section aria-labelledby="dmg-faq-title" className="mx-auto max-w-5xl px-4 pb-10 pt-2">
+          <div className="rounded-2xl border border-stone-300/80 bg-white/95 p-6 shadow-sm">
+            <h2 id="dmg-faq-title" className="text-lg font-extrabold text-stone-900">💬 領域共備與會議紀錄常見問題</h2>
+            <div className="mt-3 divide-y divide-stone-200">
+              <details open className="py-3"><summary className="cursor-pointer text-base font-bold text-stone-900">領域共備 GO 可以幫老師省下哪些會議紀錄時間？</summary><p className="mt-1.5 text-sm leading-relaxed text-stone-700">老師只要貼上共備筆記、討論重點或觀課照片，就能協助整理專業觀察描述、會議摘要與待辦決議，並一鍵匯出精美排版報告與 Word／PDF 檔。</p></details>
+              <details open className="py-3"><summary className="cursor-pointer text-base font-bold text-stone-900">支援哪種格式的會議成果匯出？</summary><p className="mt-1.5 text-sm leading-relaxed text-stone-700">內建報紙頭版／期刊風格排版預覽，支援匯出列印 PDF 與可編輯檔案，方便直接繳交教務處或納入教師專業學習社群成果冊。</p></details>
+              <details open className="py-3"><summary className="cursor-pointer text-base font-bold text-stone-900">如果老師習慣直接用自己的 Gemini 帳號整理會議紀錄，有替代方案嗎？</summary><p className="mt-1.5 text-sm leading-relaxed text-stone-700">有的，阿凱老師也提供 #151「領域共備 GO Gemini Skill 技能包」，可直接下載後匯入自己的 Gemini 使用。</p></details>
+              <details open className="py-3"><summary className="cursor-pointer text-base font-bold text-stone-900">使用 AI 整理會議紀錄時有哪些個資注意事項？</summary><p className="mt-1.5 text-sm leading-relaxed text-stone-700">上傳照片或討論內容前，建議先移除學生全名與敏感個資，正式核章存檔前務必由記錄老師逐項核對決議與負責人員。</p></details>
+            </div>
+            <p className="mt-4 text-sm font-semibold text-stone-700">延伸資源：<a href="https://cagoooo.github.io/Akai/blog/meeting-84-domain-go-pro/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">#84 完整教學文章</a> · <a href="https://cagoooo.github.io/domain-meeting-go-skill/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">#151 Gemini 技能包</a> · <a href="https://cagoooo.github.io/Akai/" target="_blank" rel="noopener noreferrer" className="underline underline-offset-4">阿凱老師教育科技創新專區</a></p>
+          </div>
+        </section>
         <Toaster />
         <ServiceWorkerRegister />
       </body>
