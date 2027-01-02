@@ -76,6 +76,12 @@ import {
   BobaFloatButton,
   type BobaSource,
 } from '@/components/BobaSupport';
+import {
+  GEMINI_SKILL_SHARE_URL,
+  GEMINI_SKILL_COMPOSER_URL,
+  GEMINI_SKILL_CLICK_TOAST,
+  safeSkillUrl,
+} from '@/lib/gemini-skill';
 
 // 匯出套件
 import {
@@ -95,8 +101,6 @@ import {
 import { saveAs } from 'file-saver';
 
 const MAX_PHOTOS = 4;
-// 額度用完時的替代方案：用自己 Gemini 額度的技能版（cagoooo/domain-meeting-go-skill）
-const SKILL_SITE_URL = 'https://cagoooo.github.io/domain-meeting-go-skill/';
 const DAILY_SUMMARY_LIMIT = 3; // 與後端 functions/src/auth-quota.ts DAILY_LIMITS.summary 一致
 const MAX_FILE_SIZE = 20 * 1024 * 1024; // 20MB
 const ACCEPTED_IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'];
@@ -342,6 +346,7 @@ export default function Home() {
   const [photoRemaining, setPhotoRemaining] = useState<number | null>(null);
   // 今日次數（摘要或照片）用完 → 顯示「改用 Gemini 技能」提醒卡
   const [dailyQuotaOut, setDailyQuotaOut] = useState(false);
+  const [copiedSkillLink, setCopiedSkillLink] = useState(false);
   const skillCardRef = useRef<HTMLElement>(null);
   // 拖曳上傳懸停、範例體驗模式、摘要手動微調、匿名統計開關
   const [isDragging, setIsDragging] = useState(false);
@@ -367,6 +372,55 @@ export default function Home() {
     setBobaSource(source);
     setBobaDialogOpen(true);
   }, []);
+
+  const handleOpenGeminiSkill = useCallback(() => {
+    trackStat('skillClick');
+    toast({
+      title: GEMINI_SKILL_CLICK_TOAST.title,
+      description: GEMINI_SKILL_CLICK_TOAST.description,
+    });
+  }, [toast]);
+
+  const handleCopySkillLink = useCallback(async () => {
+    trackStat('skillClick');
+    let ok = false;
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      try {
+        await navigator.clipboard.writeText(GEMINI_SKILL_SHARE_URL);
+        ok = true;
+      } catch {
+        ok = false;
+      }
+    }
+    if (!ok && typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = GEMINI_SKILL_SHARE_URL;
+        ta.setAttribute('readonly', '');
+        ta.style.cssText = 'position:fixed;opacity:0;pointer-events:none;';
+        document.body.appendChild(ta);
+        ta.select();
+        ok = document.execCommand('copy');
+        ta.remove();
+      } catch {
+        ok = false;
+      }
+    }
+    if (ok) {
+      setCopiedSkillLink(true);
+      toast({
+        title: '已複製 Gemini 技能分享連結',
+        description: '可貼到想使用的 Google 帳號分頁開啟，或直接轉傳給同事老師！',
+      });
+      setTimeout(() => setCopiedSkillLink(false), 2500);
+    } else {
+      toast({
+        title: '無法自動複製連結',
+        description: `請手動複製：${GEMINI_SKILL_SHARE_URL}`,
+        variant: 'destructive',
+      });
+    }
+  }, [toast]);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !('IntersectionObserver' in window)) return;
@@ -1336,7 +1390,7 @@ export default function Home() {
       else if (errCode === 'functions/resource-exhausted' && ((error as Error)?.message || '').includes('今天')) setSummaryRemaining(0);
       const quotaOut = noteDailyQuotaOut(error);
       const reason = describeCallError(error);
-      toast({ title: '產生摘要失敗', description: (reason === '產出失敗' ? '請稍後再試。' : reason) + (quotaOut ? ' 可改用下方的「Gemini 技能版」，用自己的 Gemini 額度繼續產生。' : ''), variant: 'destructive' });
+      toast({ title: '產生摘要失敗', description: (reason === '產出失敗' ? '請稍後再試。' : reason) + (quotaOut ? ' 可點下方「一鍵加入 Gemini 技能」，免下載免上傳直接用自己的 Gemini 額度繼續產生。' : ''), variant: 'destructive' });
     }
   }, [form, photos, reportClientEvent, requireLogin, summaryGenerationProgress, toast, validateAndFocusFirstMissing]);
 
@@ -1624,13 +1678,16 @@ export default function Home() {
                           ? `每個帳號每天可免費使用阿凱老師共用額度產生 ${DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）`
                           : `今日剩餘 ${summaryRemaining} / ${DAILY_SUMMARY_LIMIT} 份免費共用 AI 會議摘要（台北時間午夜重新計算）`}
                         {photoRemaining !== null && photoRemaining <= 8 && `・照片描述今日還可 ${photoRemaining} 張`}
-                        {'・'}<a className="dmg-login__link" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>次數不夠用？改用 Gemini 技能</a>
+                        {'・'}<a className="dmg-login__link" href={safeSkillUrl(GEMINI_SKILL_SHARE_URL)} target="_blank" rel="noopener noreferrer" onClick={handleOpenGeminiSkill}>次數不夠用？一鍵加入 Gemini 技能</a>
                       </div>
                     </>
                   ) : (
                     <>
                       <div className="dmg-login__title">請先用 Google 帳號登入，才能使用 AI 功能</div>
-                      <div className="dmg-login__sub">登入後每個帳號每天可免費使用阿凱老師自費共用額度產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。</div>
+                      <div className="dmg-login__sub">
+                        登入後每個帳號每天可免費使用阿凱老師自費共用額度產生 {DAILY_SUMMARY_LIMIT} 份會議摘要（台北時間午夜重新計算）。照片與會議內容不會因登入而另外保存。
+                        {' '}習慣用自己的 Gemini？<a className="dmg-login__link" href={safeSkillUrl(GEMINI_SKILL_SHARE_URL)} target="_blank" rel="noopener noreferrer" onClick={handleOpenGeminiSkill}>點此一鍵加入技能</a>
+                      </div>
                     </>
                   )}
                 </div>
@@ -1692,27 +1749,31 @@ export default function Home() {
               </section>
             )}
 
-            {/* 今日次數用完：改用 Gemini 技能（用自己的 Gemini 額度，匯出格式和本站一模一樣） */}
+            {/* 今日次數用完：一鍵加入 Gemini 技能（免下載免上傳，匯出格式和本站一模一樣） */}
             {user && (dailyQuotaOut || summaryRemaining === 0) && (
               <section ref={skillCardRef} className="dmg-skill-card" aria-live="polite">
                 <div className="dmg-skill-card__icon"><Wand2 size={22} /></div>
                 <div className="dmg-skill-card__body">
-                  <div className="dmg-skill-card__title">今天的次數用完了？改用「領域共備GO Gemini 技能」</div>
+                  <div className="dmg-skill-card__title">今天的次數用完了？一鍵加入「領域共備GO Gemini 技能」</div>
                   <div className="dmg-skill-card__sub">
-                    把本站的產出流程裝進你自己的 Gemini（用你帳號的免費額度，不受每天 {DAILY_SUMMARY_LIMIT} 份限制）。照片描述＋會議總結一次完成，再用免費排版工具匯出和本站<strong>一模一樣</strong>的 Word／PDF。
+                    點一下分享連結 10 秒加入你自己的 Gemini（<strong>免下載、免上傳、免申請金鑰</strong>，不受每天 {DAILY_SUMMARY_LIMIT} 份限制）。照片描述＋會議總結一次完成，再到免費排版頁匯出和本站<strong>一模一樣</strong>的 Word／PDF。
                   </div>
                   <ol className="dmg-skill-card__steps">
-                    <li>下載技能檔（.zip，不用解壓縮）</li>
-                    <li>按「打開 Gemini 技能頁」→ 建立（Create）→ 上傳（Upload）選 zip</li>
-                    <li>上傳會議照片，說「幫我寫備課會議紀錄」</li>
+                    <li>點「一鍵加入 Gemini 技能」自動跳轉，確認右上角 Google 帳號</li>
+                    <li>按「加入／複製到我的技能」（電腦、手機、平板皆可直接加入）</li>
+                    <li>開新對話（勿開 Canvas）輸入 <code>@</code> 呼叫技能，附上會議照片即可產出</li>
                   </ol>
                 </div>
                 <div className="dmg-skill-card__action">
-                  <a className="dmg-btn dmg-btn--ink" href={SKILL_SITE_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>
-                    <Wand2 size={16} /> <span>前往下載技能</span>
+                  <a className="dmg-btn dmg-btn--ink whitespace-nowrap" href={safeSkillUrl(GEMINI_SKILL_SHARE_URL)} target="_blank" rel="noopener noreferrer" onClick={handleOpenGeminiSkill}>
+                    <Sparkles size={16} /> <span>一鍵加入 Gemini 技能</span>
                   </a>
-                  <a className="dmg-btn dmg-btn--ghost" href="https://gemini.google.com/customize/skills" target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>
-                    <Sparkles size={16} /> <span>打開 Gemini 技能頁</span>
+                  <button type="button" className="dmg-btn dmg-btn--ghost whitespace-nowrap" onClick={handleCopySkillLink}>
+                    {copiedSkillLink ? <Check size={16} /> : <Copy size={16} />}
+                    <span>{copiedSkillLink ? '已複製分享連結' : '複製分享連結'}</span>
+                  </button>
+                  <a className="dmg-skill-card__guide-link" href={GEMINI_SKILL_COMPOSER_URL} target="_blank" rel="noopener noreferrer" onClick={() => trackStat('skillClick')}>
+                    開啟免費 Word／PDF 排版工具與教學 ↗
                   </a>
                 </div>
               </section>

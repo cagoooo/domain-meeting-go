@@ -3,6 +3,8 @@
 > 國小教師領域會議與專業學習社群的 AI 會議紀錄與觀課報告自動產出平台。
 
 - 正式網址：https://cagoooo.github.io/domain-meeting-go/
+- 一鍵加入 Gemini 技能：https://gemini.google.com/customize/skills/d/1beXe1gDOwFzQVwGt4nx9jDYjpQWHrpWJ?usp=sharing
+- Gemini 技能教學與免費排版頁：https://cagoooo.github.io/domain-meeting-go-skill/
 - 作者：阿凱老師（桃園市龍潭區石門國民小學，https://cagoooo.github.io/Akai/ ）
 - Akai 站內介紹：https://cagoooo.github.io/Akai/tool/84/
 - 教學情境長文：https://cagoooo.github.io/Akai/blog/meeting-84-domain-go-pro/
@@ -20,7 +22,7 @@
 內建報紙頭版／期刊風格排版預覽，支援匯出列印 PDF 與可編輯檔案，方便直接繳交教務處或納入教師專業學習社群成果冊。
 
 ### 如果老師習慣直接用自己的 Gemini 帳號整理會議紀錄，有替代方案嗎？
-有的，阿凱老師也提供 #151「領域共備 GO Gemini Skill 技能包」（https://cagoooo.github.io/domain-meeting-go-skill/ ），可直接匯入 Gemini 使用。
+有的，點一下阿凱老師提供的 Gemini 技能一鍵分享連結（https://gemini.google.com/customize/skills/d/1beXe1gDOwFzQVwGt4nx9jDYjpQWHrpWJ?usp=sharing）即可 10 秒加入成自己的技能（免下載免上傳），再搭配 #151 免費排版工具與教學頁（https://cagoooo.github.io/domain-meeting-go-skill/）匯出和本站一模一樣的 Word／PDF。
 
 ### 使用 AI 整理會議紀錄時有哪些個資注意事項？
 上傳照片或討論內容前，建議先移除學生全名與敏感個資，正式核章存檔前務必由記錄老師逐項核對決議與負責人員。
